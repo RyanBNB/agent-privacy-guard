@@ -50,6 +50,24 @@ class SyncTests(unittest.TestCase):
     def preview(self):
         return ui.save_state(self.payload, preview=True)
 
+    def test_keyword_preview_matches_generated_rules(self):
+        profile = ui._normalize_profiles_payload(self.payload)["profiles"][0]
+        for word in ("DemoKey", "ß[Lab]!", "測試"):
+            with self.subTest(keyword=word):
+                profile["keywords"] = [word]
+                preview = ui._keyword_preview(word)
+                ignore, gemini = ui._antigravity_contents(profile, "", "")
+                patterns = [line for line in ignore.splitlines() if line not in (ui.IGNORE_START, ui.IGNORE_END)]
+                self.assertEqual(preview["ignore"], patterns)
+                self.assertIn(preview["instruction"], gemini.splitlines())
+                codex, _ = ui._codex_contents(profile, "", "")
+                self.assertIn(preview["instruction"], codex.splitlines())
+                native, _ = ui._opencode_contents(profile, None, {})
+                read_rules = [r["resource"] for r in json.loads(native)["permissions"] if r["action"] == "read"]
+                self.assertEqual(preview["native"], read_rules)
+                legacy, _ = ui._opencode_contents(profile, b'{"permission":{}}', {})
+                self.assertEqual(preview["legacy"], list(json.loads(legacy)["permission"]["read"]))
+
     def save(self, plan):
         return ui.save_state({**self.payload, "revision": plan["revision"]})
 
@@ -155,6 +173,18 @@ class SyncTests(unittest.TestCase):
 
 
 class ServerTests(unittest.TestCase):
+    def test_demo_stop_rejected_before_any_session_lookup(self):
+        # Even checking whether the file exists would cross the demo boundary.
+        with patch.object(sys, "argv", ["ui.py", "--demo", "--stop"]), \
+                patch.object(ui, "DEMO_MODE", True), \
+                patch.object(ui, "RUNTIME_PATH", autospec=Path) as runtime, \
+                patch.object(ui, "_existing_session") as lookup, \
+                contextlib.redirect_stderr(io.StringIO()) as errors:
+            self.assertEqual(ui.main(), 2)
+            self.assertIn("--demo and --stop", errors.getvalue())
+            lookup.assert_not_called()
+            self.assertEqual(runtime.mock_calls, [])
+
     def spawn(self, *args, env=None):
         process = subprocess.Popen(
             [sys.executable, "-u", str(SKILL / "ui.py"), *args],
@@ -187,6 +217,11 @@ class ServerTests(unittest.TestCase):
         status, response = self.request(address, "GET", "/api/state", headers)
         self.assertEqual(status, 200)
         self.assertTrue(json.loads(response)["demo"])
+        status, _ = self.request(address, "POST", "/api/keyword-preview", {"Content-Type": "application/json"}, b'{"keyword":"Example"}')
+        self.assertEqual(status, 403)
+        status, response = self.request(address, "POST", "/api/keyword-preview", {**headers, "Content-Type": "application/json"}, b'{"keyword":"Example"}')
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(response), ui._keyword_preview("Example"))
         self.assertEqual(self.request(address, "POST", "/api/save", headers, b"{}")[0], 415)
         headers["Content-Type"] = "application/json"
         status, response = self.request(address, "POST", "/api/save", headers, b'{"revision":"demo"}')

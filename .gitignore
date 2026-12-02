@@ -1,4 +1,7 @@
 server.log
+session.json
+session.lock
+runtime.json
 last_url.txt
 profiles.json
 __pycache__/

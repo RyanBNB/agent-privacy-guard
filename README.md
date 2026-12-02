@@ -13,7 +13,7 @@
 
 Privacy Guard manages configuration. Prompts and tool-specific permissions do not isolate files from every access path.
 
-**Agent Privacy Guard** is a zero-dependency local visual web console (Python stdlib + pure HTML/CSS/JS) for centrally managing blocked folders, case-variant keyword masks, and AI tool execution permissions across **Antigravity**, **OpenCode**, and **OpenAI Codex CLI**.
+**Agent Privacy Guard** is a local web console (Python stdlib + HTML/CSS/JS) for managing folder rules, keywords, and tool permissions across **Antigravity**, **OpenCode**, and **OpenAI Codex CLI**.
 
 ### ✨ Key Features
 - **Multi-Profile & Per-Tool Independent Binding (`profiles.json`)**:
@@ -21,9 +21,9 @@ Privacy Guard manages configuration. Prompts and tool-specific permissions do no
   - **Export / Import (`.json`)**: One-click export of all profiles and tool bindings, or import `.json` backups with validation and confirmation prompt.
   - Independently enable/disable sync and assign a profile per tool (**Antigravity**, **OpenCode**, **Codex**), or click **Apply Current Profile to All 3 Tools**.
 - **Cross-Tool Config Sync with Automatic Backups**:
-  - **Antigravity**: `~/.gemini/.geminiignore` & `~/.gemini/GEMINI.md` (preserves unmanaged user rules).
-  - **OpenCode**: Merges tool permissions in `~/.config/opencode/opencode.json`. JSONC or edits conflicting with managed permissions stop the save. Search and shell have different permission scopes from file reads.
-  - **Codex**: Writes guidance to `~/.codex/AGENTS.md`. Denying edits or network access can tighten `sandbox_mode` or workspace networking in `~/.codex/config.toml`; this does not disable shell or web search. An `Allow` selection does not loosen existing Codex restrictions.
+  - **Antigravity**: Writes ignore patterns to `~/.gemini/.geminiignore` and guidance to `~/.gemini/GEMINI.md`, preserving unmanaged rules. Shell, editing, and network switches write guidance only.
+  - **OpenCode**: Merges tool-enforced permissions in `~/.config/opencode/opencode.json`. Read/edit rules do not cover every search or shell operation; `webfetch` does not control all networking. JSONC or edits conflicting with managed permissions stop the save.
+  - **Codex**: Folder, keyword, and shell rules in `~/.codex/AGENTS.md` are guidance only. Denying edits selects a read-only sandbox; denying network access can tighten workspace sandbox networking in `~/.codex/config.toml`. These switches cannot disable shell or web search. `Allow` does not loosen existing Codex restrictions.
   - New installations require opting in to sync. The panel validates the plan and lists the changed files before applying. Changed files are backed up under `~/.gemini/privacy-guard-backups/` with a restore manifest. If a write fails, prior changes are rolled back where the files have not changed externally.
 - **Modern Offline-First UI**:
   - **3 Languages**: English / 简体中文 / 繁體中文 (auto-detected & persisted in `localStorage`).
@@ -67,7 +67,7 @@ Double-click **`uninstall.bat`** to remove the installed skill files, workflow, 
 
 Privacy Guard 管理配置；提示和单个工具的权限规则不能隔离敏感文件的所有访问途径。
 
-**Agent Privacy Guard** 是一个零外部依赖（仅使用 Python 内置标准库与纯原生 HTML/CSS/JS）的本地可视化控制台，用于统一管理 **Antigravity**、**OpenCode** 与 **OpenAI Codex CLI** 的敏感文件夹屏蔽、关键字遮罩与 AI 工具执行权限。
+**Agent Privacy Guard** 是使用 Python 标准库与 HTML/CSS/JS 的本地控制台，用于管理 **Antigravity**、**OpenCode** 与 **OpenAI Codex CLI** 的文件夹规则、关键字和工具权限。
 
 ### ✨ 功能特性
 - **多配置文件（Multi-Profile）与三工具独立绑定（`profiles.json`）**：
@@ -75,9 +75,9 @@ Privacy Guard 管理配置；提示和单个工具的权限规则不能隔离敏
   - **导出 / 导入（`.json`）**：一键将所有配置文件与三工具绑定导出为 `.json`，或导入校验后的配置文件（导入前带确认提示）。
   - 可分别为 **Antigravity**、**OpenCode**、**Codex** 开关同步并指定绑定的配置文件，或一键全部应用当前配置。
 - **跨工具配置同步与自动备份**：
-  - **Antigravity**：只更新 `~/.gemini/.geminiignore` 和 `~/.gemini/GEMINI.md` 中 Privacy Guard 标记的区块，保留区块外的自定义规则。
-  - **OpenCode**：合并 `~/.config/opencode/opencode.json` 的工具权限。发现 JSONC 或托管权限与手动修改冲突时会停止应用。搜索和终端的权限范围与文件读取不同。
-  - **Codex**：在 `~/.codex/AGENTS.md` 写入提示。禁止编辑或网络可收紧 `~/.codex/config.toml` 的沙箱配置，不能禁用终端或网页搜索；选择「允许」不会解除 Codex 已有的限制。
+  - **Antigravity**：在 `~/.gemini/.geminiignore` 写入忽略规则，在 `~/.gemini/GEMINI.md` 写入提示，保留标记区块外的自定义规则。终端、编辑和网络开关仅生成提示规则。
+  - **OpenCode**：合并 `~/.config/opencode/opencode.json` 中由工具强制执行的权限。读取和编辑规则不能涵盖所有搜索或终端操作；`webfetch` 不控制全部网络连接。发现 JSONC 或托管权限冲突时停止应用。
+  - **Codex**：`~/.codex/AGENTS.md` 中的文件夹、关键字和终端规则仅为提示，不会强制阻止访问。禁止编辑会选择只读沙箱；禁止网络可收紧 `~/.codex/config.toml` 的工作区沙箱网络设置。这些开关不能禁用终端或网页搜索；选择「允许」不会解除已有的限制。
   - 全新安装需自行启用同步。应用前会验证全部改动并列出文件；将修改的原文件与恢复清单会备份至 `~/.gemini/privacy-guard-backups/`。中途失败时，未被外部修改的文件会恢复。
 - **离线可用高质感界面**：
   - **三语即时切换**：English / 简体中文 / 繁體中文（支持自动检测并使用 `localStorage` 记住选择）。
@@ -121,7 +121,7 @@ Privacy Guard 管理配置；提示和单个工具的权限规则不能隔离敏
 
 Privacy Guard 管理設定；提示與個別工具的權限規則無法隔離敏感檔案的所有存取途徑。
 
-**Agent Privacy Guard** 是一個零外部套件依賴（僅使用 Python 內建標準函式庫與純原生 HTML/CSS/JS）的本機視覺化控制台，用來統一管理 **Antigravity**、**OpenCode** 與 **OpenAI Codex CLI** 的敏感資料夾屏蔽、關鍵字遮罩與 AI 工具執行權限。
+**Agent Privacy Guard** 是使用 Python 標準函式庫與 HTML/CSS/JS 的本機控制台，用來管理 **Antigravity**、**OpenCode** 與 **OpenAI Codex CLI** 的資料夾規則、關鍵字與工具權限。
 
 ### ✨ 功能特色
 - **多設定檔（Multi-Profile）與三工具獨立綁定（`profiles.json`）**：
@@ -129,9 +129,9 @@ Privacy Guard 管理設定；提示與個別工具的權限規則無法隔離敏
   - **匯出 / 匯入（`.json`）**：一鍵將所有設定檔與三工具綁定匯出為 `.json`，或匯入驗證後的設定檔（匯入前具確認提示）。
   - 可分別為 **Antigravity**、**OpenCode**、**Codex** 開關同步並指定綁定的設定檔，或一鍵「三個軟體全部套用目前設定檔」。
 - **跨工具設定同步與自動備份**：
-  - **Antigravity**：只更新 `~/.gemini/.geminiignore` 與 `~/.gemini/GEMINI.md` 裡 Privacy Guard 標記的區塊，保留區塊外的自訂規則。
-  - **OpenCode**：合併 `~/.config/opencode/opencode.json` 的工具權限。偵測到 JSONC 或受管權限與手動編輯衝突時會停止套用。搜尋與終端機的權限範圍不同於檔案讀取。
-  - **Codex**：在 `~/.codex/AGENTS.md` 寫入提示。選擇禁止編輯或網路可收緊 `~/.codex/config.toml` 的沙箱設定，不能停用終端機或網頁搜尋；選「允許」也不會解除 Codex 既有的限制。
+  - **Antigravity**：在 `~/.gemini/.geminiignore` 寫入忽略規則，在 `~/.gemini/GEMINI.md` 寫入提示，保留標記區塊外的自訂規則。終端機、編輯與網路開關僅產生提示規則。
+  - **OpenCode**：合併 `~/.config/opencode/opencode.json` 中由工具強制執行的權限。讀取與編輯規則無法涵蓋所有搜尋或終端機操作；`webfetch` 不控制所有網路連線。偵測到 JSONC 或受管權限衝突時停止套用。
+  - **Codex**：`~/.codex/AGENTS.md` 中的資料夾、關鍵字與終端機規則僅為提示，不會強制封鎖。禁止編輯會選用唯讀沙箱；禁止網路可收緊 `~/.codex/config.toml` 的工作區沙箱網路設定。這些開關不能停用終端機或網頁搜尋；選「允許」不會解除既有的限制。
   - 全新安裝需自行啟用同步。套用前會驗證整批變更並列出檔案；要變更的原檔與回復清單會備份至 `~/.gemini/privacy-guard-backups/`。中途失敗時，未被外部變更的檔案會回復。
 - **高質感離線可用介面**：
   - **三語即時切換**：English / 简体中文 / 繁體中文（支援自動偵測並透過 `localStorage` 記憶）。

@@ -606,6 +606,10 @@ def _managed_block(text: str, start: str, end: str, rules: list[str]) -> str:
     return text + separator + block + newline
 
 
+def _keyword_instruction(keyword: str) -> str:
+    return f'[安全禁令] 嚴禁讀取、列出、搜尋或透過任何終端機指令（PowerShell / CMD）存取路徑或名稱包含 "{keyword}"（不分大小寫）的任何資料夾與內部檔案。'
+
+
 def _build_managed_rules_lines(profile: dict[str, Any]) -> list[str]:
     folders: list[str] = profile["folders"]
     keywords: list[str] = profile["keywords"]
@@ -614,11 +618,7 @@ def _build_managed_rules_lines(profile: dict[str, Any]) -> list[str]:
     write_edit_mode = perms["write_edit"]
     web_fetch_mode = perms["web_fetch"]
 
-    lines: list[str] = []
-    for kw in keywords:
-        lines.append(
-            f'[安全禁令] 嚴禁讀取、列出、搜尋或透過任何終端機指令（PowerShell / CMD）存取路徑或名稱包含 "{kw}"（不分大小寫）的任何資料夾與內部檔案。'
-        )
+    lines = [_keyword_instruction(keyword) for keyword in keywords]
     for folder in folders:
         lines.append(
             f'[安全禁令] 嚴禁讀取、列出、搜尋或透過任何終端機指令（PowerShell / CMD）存取資料夾 "{folder}" 及其內部任何檔案。'
@@ -642,13 +642,39 @@ def _build_managed_rules_lines(profile: dict[str, Any]) -> list[str]:
     return lines
 
 
-def _antigravity_contents(profile: dict[str, Any], ignore: str, instructions: str) -> tuple[str, str]:
-    def escape_pattern(value: str) -> str:
-        return re.sub(r"([\\[\]#!])", r"\\\1", value)
+def _escape_ignore_pattern(value: str) -> str:
+    return re.sub(r"([\\[\]#!])", r"\\\1", value)
 
-    patterns = [f"{escape_pattern(folder.rstrip('/'))}/**" for folder in profile["folders"]]
+
+def _ignore_keyword_patterns(variants: list[str]) -> list[str]:
+    return [f"**/*{_escape_ignore_pattern(variant)}*" for variant in variants]
+
+
+def _opencode_keyword_patterns(variants: list[str], *, legacy: bool) -> list[str]:
+    if legacy:
+        return [pattern for variant in variants for pattern in (f"*{variant}*", f"*{variant}*/**")]
+    return [f"*{variant}*" for variant in variants]
+
+
+def _keyword_preview(keyword: str) -> dict[str, Any]:
+    if not isinstance(keyword, str) or not keyword.strip():
+        raise ValueError("Expected a nonempty keyword.")
+    keyword = keyword.strip()
+    if len(keyword.splitlines()) != 1 or re.search(r"[\x00*?]", keyword):
+        raise ValueError("Use a single literal keyword without * or ?.")
+    variants = generate_case_variants(keyword)
+    return {
+        "ignore": _ignore_keyword_patterns(variants),
+        "native": _opencode_keyword_patterns(variants, legacy=False),
+        "legacy": _opencode_keyword_patterns(variants, legacy=True),
+        "instruction": _keyword_instruction(keyword),
+    }
+
+
+def _antigravity_contents(profile: dict[str, Any], ignore: str, instructions: str) -> tuple[str, str]:
+    patterns = [f"{_escape_ignore_pattern(folder.rstrip('/'))}/**" for folder in profile["folders"]]
     for keyword in profile["keywords"]:
-        patterns.extend(f"**/*{escape_pattern(variant)}*" for variant in generate_case_variants(keyword))
+        patterns.extend(_ignore_keyword_patterns(generate_case_variants(keyword)))
     return (
         _managed_block(ignore, IGNORE_START, IGNORE_END, patterns),
         _managed_block(instructions, CODEX_START_MARKER, CODEX_END_MARKER, _build_managed_rules_lines(profile)),
@@ -682,7 +708,7 @@ def _opencode_contents(
             raise ValueError("Unsupported legacy OpenCode permissions.")
         rules = dict(base) if isinstance(base, dict) else ({"*": base} if base is not None else {})
         paths = [f"{folder}/**" for folder in folders]
-        paths += [pattern for variant in variants for pattern in (f"*{variant}*", f"*{variant}*/**")]
+        paths.extend(_opencode_keyword_patterns(variants, legacy=True))
         modes = {
             "read": ("allow", paths), "edit": (perms["write_edit"], paths),
             "write": (perms["write_edit"], paths), "bash": (perms["bash"], []),
@@ -719,7 +745,7 @@ def _opencode_contents(
             elif mode == "deny":
                 restrictions.append({"action": tool, "resource": "*", "effect": "deny"})
         patterns = [pattern for folder in folders for pattern in (folder, f"{folder}/*")]
-        patterns += [f"*{variant}*" for variant in variants]
+        patterns.extend(_opencode_keyword_patterns(variants, legacy=False))
         for tool in ("read", "edit"):
             restrictions.extend({"action": tool, "resource": pattern, "effect": "deny"} for pattern in patterns)
         for folder in folders:
@@ -1491,6 +1517,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
     color: var(--muted);
   }
   .preview-variants {
+    white-space: pre-line;
+    overflow-wrap: anywhere;
     margin-top: 6px;
     font-size: 0.78rem;
     color: var(--muted);
@@ -1651,7 +1679,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
         <span id="syncBadge" class="badge">Antigravity + OpenCode + Codex</span>
         <span id="demoBadge" class="badge badge-demo" style="display:none;">DEMO</span>
       </h1>
-      <p id="appSubtitle">統一管理敏感資料夾、關鍵字遮罩與 AI 工具執行權限</p>
+      <p id="appSubtitle">管理各設定檔的資料夾規則、關鍵字與工具權限</p>
     </div>
     <div class="header-controls">
       <select id="langSelect" class="ui-select" aria-label="Language" onchange="setLang(this.value)">
@@ -1774,14 +1802,14 @@ HTML_PAGE = r"""<!DOCTYPE html>
   </section>
 
   <div class="dashboard-grid">
-    <!-- 左欄：屏蔽資料夾與關鍵字 -->
+    <!-- 左欄：資料夾與關鍵字規則 -->
     <div class="col-stack">
       <section class="card">
-        <h2 id="cardATitle">區塊 A：屏蔽資料夾與關鍵字</h2>
-        <p id="cardADesc" class="desc">目前編輯中的設定檔規則清單，儲存時將依照上方綁定指派同步寫入各工具。</p>
+        <h2 id="cardATitle">區塊 A：資料夾與關鍵字規則</h2>
+        <p id="cardADesc" class="desc">Antigravity 寫入忽略規則與提示。OpenCode 只對符合規則的工具操作強制執行，無法涵蓋所有搜尋或終端機存取。Codex 的資料夾與關鍵字僅為提示規則，不會強制封鎖檔案。</p>
 
         <div class="sub-title">
-          <span id="subFoldersTitle">📁 已屏蔽的資料夾路徑</span>
+          <span id="subFoldersTitle">📁 資料夾路徑</span>
           <span id="folderCount" class="count-pill">0</span>
         </div>
         <div class="row">
@@ -1792,7 +1820,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
         <div id="folderList" class="list-box"></div>
 
         <div class="sub-title">
-          <span id="subKeywordsTitle">🔑 已屏蔽的關鍵字（自動產生大小寫變體）</span>
+          <span id="subKeywordsTitle">🔑 關鍵字（自動產生大小寫變體）</span>
           <span id="keywordCount" class="count-pill">0</span>
         </div>
         <div class="row">
@@ -1808,12 +1836,12 @@ HTML_PAGE = r"""<!DOCTYPE html>
     <div class="col-stack">
       <section class="card">
         <h2 id="cardBTitle">區塊 B：AI 工具權限開關</h2>
-        <p id="cardBDesc" class="desc">設定此設定檔在執行終端機指令、修改檔案或存取網路時的預設權限。</p>
+        <p id="cardBDesc" class="desc">OpenCode 套用工具權限，既有規則仍可能決定例外。Antigravity 的開關只寫入提示。Codex 只在支援的範圍收緊沙箱。</p>
 
         <div class="perm-item">
           <div class="perm-info">
-            <div id="permBashName" class="perm-name">禁止執行終端機指令 (Bash / PowerShell)</div>
-            <div id="permBashDesc" class="perm-desc">控制 AI 是否可以執行系統指令或背景腳本</div>
+            <div id="permBashName" class="perm-name">終端機指令 (Bash / PowerShell)</div>
+            <div id="permBashDesc" class="perm-desc">OpenCode 的終端機權限；Antigravity 和 Codex 只寫入提示。</div>
           </div>
           <div class="segmented" id="seg-bash">
             <button data-val="allow" onclick="setPerm('bash','allow')">允許</button>
@@ -1824,8 +1852,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
         <div class="perm-item">
           <div class="perm-info">
-            <div id="permWriteName" class="perm-name">禁止修改或刪除檔案 (Write / Edit)</div>
-            <div id="permWriteDesc" class="perm-desc">控制 AI 是否可以建立、編輯或覆寫本機檔案</div>
+            <div id="permWriteName" class="perm-name">檔案修改 (Write / Edit)</div>
+            <div id="permWriteDesc" class="perm-desc">OpenCode 的編輯權限。Codex 選「禁止」會設成唯讀沙箱；「詢問」只寫入提示。</div>
           </div>
           <div class="segmented" id="seg-write_edit">
             <button data-val="allow" onclick="setPerm('write_edit','allow')">允許</button>
@@ -1836,8 +1864,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
         <div class="perm-item">
           <div class="perm-info">
-            <div id="permWebName" class="perm-name">禁止網路連線與網頁讀取 (Web / Fetch)</div>
-            <div id="permWebDesc" class="perm-desc">控制 AI 是否可以抓取外部網頁或發送 HTTP 請求</div>
+            <div id="permWebName" class="perm-name">網路與網頁讀取 (Web / Fetch)</div>
+            <div id="permWebDesc" class="perm-desc">OpenCode 的 webfetch 權限。Codex 選「禁止」只限制沙箱網路，不控制網頁搜尋。</div>
           </div>
           <div class="segmented" id="seg-web_fetch">
             <button data-val="allow" onclick="setPerm('web_fetch','allow')">允許</button>
@@ -1864,7 +1892,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
 const I18N = {
   "en": {
     docTitle: "Privacy Guard — AI Agent Privacy & Permission Console",
-    subtitle: "Manage blocked folders, keyword masks, and AI tool execution permissions across profiles",
+    subtitle: "Manage folder rules, keywords, and tool permissions across profiles",
     syncSuffix: "Sync",
     noSync: "No Sync Enabled",
     themes: {
@@ -1895,21 +1923,22 @@ const I18N = {
     renamePlaceholder: "Enter profile name",
     newProfilePrefix: "Profile",
     copySuffix: "Copy",
-    cardATitle: "Section A: Blocked Folders & Keywords",
-    cardADesc: "Antigravity uses ignore patterns and prompts; Codex paths are guidance only. OpenCode rules match specific tools, not all filesystem access.",
-    subFoldersTitle: "📁 Blocked Folder Paths",
+    cardATitle: "Section A: Folder & Keyword Rules",
+    cardADesc: "Antigravity writes ignore patterns and guidance. OpenCode enforces rules on matching tool actions, not all search or shell access. Codex folder and keyword rules are guidance only; they do not block file access.",
+    subFoldersTitle: "📁 Folder paths",
     btnPickFolder: "📂 Choose Folder",
     waitingBrowse: "⏳ Waiting for folder dialog...",
     folderPlaceholder: "Or paste path, e.g. C:\\Users\\YourName\\Private",
     btnAdd: "Add",
-    emptyFolders: "No blocked folders configured in this profile",
-    rulePrefix: "Rule: ",
+    emptyFolders: "No folder rules in this profile",
     remove: "Remove",
-    subKeywordsTitle: "🔑 Blocked Keywords (Auto Case Variants)",
+    subKeywordsTitle: "🔑 Keywords (case variants)",
     keywordPlaceholder: "Enter keyword, e.g. Secret, ApiKey, Private",
     btnAddKeyword: "Add Keyword",
-    previewPrefix: "Auto-generated variants: ",
-    emptyKeywords: "No blocked keywords configured in this profile",
+    previewPrefix: "Preview by tool and config format (only enabled bindings are applied):",
+    guidanceOnly: "guidance only, no access block",
+    invalidKeyword: "Enter a single literal keyword without * or ?.",
+    emptyKeywords: "No keyword rules in this profile",
     variantTooltip: "Variants: ",
     cardBTitle: "Section B: AI Tool Permissions",
     cardBDesc: "OpenCode applies tool rules; existing rules can determine exceptions. Antigravity writes guidance. Codex only tightens its sandbox where supported.",
@@ -1946,7 +1975,7 @@ const I18N = {
   },
   "zh-TW": {
     docTitle: "Privacy Guard — AI Agent 隱私與權限控制台",
-    subtitle: "統一管理敏感資料夾、關鍵字遮罩與各 AI 工具執行權限",
+    subtitle: "管理各設定檔的資料夾規則、關鍵字與工具權限",
     syncSuffix: "同步",
     noSync: "未啟用同步",
     themes: {
@@ -1977,29 +2006,30 @@ const I18N = {
     renamePlaceholder: "輸入新的設定檔名稱",
     newProfilePrefix: "設定檔",
     copySuffix: "副本",
-    cardATitle: "區塊 A：屏蔽資料夾與關鍵字",
-    cardADesc: "目前編輯中設定檔的屏蔽清單；儲存時將依上方綁定指派寫入各軟體設定檔。",
-    subFoldersTitle: "📁 已屏蔽的資料夾路徑",
+    cardATitle: "區塊 A：資料夾與關鍵字規則",
+    cardADesc: "Antigravity 寫入忽略規則與提示。OpenCode 只對符合規則的工具操作強制執行，無法涵蓋所有搜尋或終端機存取。Codex 的資料夾與關鍵字僅為提示規則，不會強制封鎖檔案。",
+    subFoldersTitle: "📁 資料夾路徑",
     btnPickFolder: "📂 選擇資料夾",
     waitingBrowse: "⏳ 等待 Windows 視窗選擇...",
     folderPlaceholder: "或貼上路徑，例如 C:\\Users\\YourName\\Private",
     btnAdd: "新增",
-    emptyFolders: "此設定檔尚未設定任何屏蔽資料夾",
-    rulePrefix: "規則：",
+    emptyFolders: "此設定檔尚無資料夾規則",
     remove: "移除",
-    subKeywordsTitle: "🔑 已屏蔽的關鍵字（自動產生大小寫變體）",
+    subKeywordsTitle: "🔑 關鍵字（自動產生大小寫變體）",
     keywordPlaceholder: "輸入關鍵字，例如 Secret、ApiKey、私密",
     btnAddKeyword: "新增關鍵字",
-    previewPrefix: "將自動產生變體：",
-    emptyKeywords: "此設定檔尚未設定任何屏蔽關鍵字",
+    previewPrefix: "依工具與設定格式預覽（只套用已啟用的綁定）：",
+    guidanceOnly: "僅為提示規則，不強制封鎖",
+    invalidKeyword: "請輸入單行關鍵字，不可包含 * 或 ?。",
+    emptyKeywords: "此設定檔尚無關鍵字規則",
     variantTooltip: "變體：",
     cardBTitle: "區塊 B：AI 工具權限開關",
     cardBDesc: "OpenCode 套用工具權限，既有規則仍可能決定例外。Antigravity 的開關只寫入提示。Codex 只在支援的範圍收緊沙箱。",
-    permBashName: "禁止執行終端機指令 (Bash / PowerShell)",
+    permBashName: "終端機指令 (Bash / PowerShell)",
     permBashDesc: "OpenCode 的終端機權限；Antigravity 和 Codex 只寫入提示。",
-    permWriteName: "禁止修改或刪除檔案 (Write / Edit)",
+    permWriteName: "檔案修改 (Write / Edit)",
     permWriteDesc: "OpenCode 的編輯權限。Codex 選「禁止」會設成唯讀沙箱；「詢問」只寫入提示。",
-    permWebName: "禁止網路連線與網頁讀取 (Web / Fetch)",
+    permWebName: "網路與網頁讀取 (Web / Fetch)",
     permWebDesc: "OpenCode 的 webfetch 權限。Codex 選「禁止」只限制沙箱網路，不控制網頁搜尋。",
     allow: "允許",
     ask: "詢問",
@@ -2028,7 +2058,7 @@ const I18N = {
   },
   "zh-CN": {
     docTitle: "Privacy Guard — AI Agent 隐私与权限控制台",
-    subtitle: "统一管理敏感文件夹、关键字遮罩与各 AI 工具执行权限",
+    subtitle: "管理各配置文件的文件夹规则、关键字与工具权限",
     syncSuffix: "同步",
     noSync: "未启用同步",
     themes: {
@@ -2059,29 +2089,30 @@ const I18N = {
     renamePlaceholder: "输入新的配置文件名称",
     newProfilePrefix: "配置文件",
     copySuffix: "副本",
-    cardATitle: "区块 A：屏蔽文件夹与关键字",
-    cardADesc: "当前编辑中配置文件的屏蔽列表；保存时将按上方绑定指派写入各软件配置。",
-    subFoldersTitle: "📁 已屏蔽的文件夹路径",
+    cardATitle: "区块 A：文件夹与关键字规则",
+    cardADesc: "Antigravity 写入忽略规则和提示。OpenCode 只对符合规则的工具操作强制执行，无法涵盖所有搜索或终端访问。Codex 的文件夹与关键字仅为提示规则，不会强制阻止文件访问。",
+    subFoldersTitle: "📁 文件夹路径",
     btnPickFolder: "📂 选择文件夹",
     waitingBrowse: "⏳ 等待 Windows 窗口选择...",
     folderPlaceholder: "或粘贴路径，例如 C:\\Users\\YourName\\Private",
     btnAdd: "添加",
-    emptyFolders: "此配置文件尚未设置任何屏蔽文件夹",
-    rulePrefix: "规则：",
+    emptyFolders: "此配置文件尚无文件夹规则",
     remove: "移除",
-    subKeywordsTitle: "🔑 已屏蔽的关键字（自动生成大小写变体）",
+    subKeywordsTitle: "🔑 关键字（自动生成大小写变体）",
     keywordPlaceholder: "输入关键字，例如 Secret、ApiKey、私密",
     btnAddKeyword: "添加关键字",
-    previewPrefix: "将自动生成变体：",
-    emptyKeywords: "此配置文件尚未设置任何屏蔽关键字",
+    previewPrefix: "按工具和配置格式预览（只应用已启用的绑定）：",
+    guidanceOnly: "仅为提示规则，不强制阻止访问",
+    invalidKeyword: "请输入单行关键字，不能包含 * 或 ?。",
+    emptyKeywords: "此配置文件尚无关键字规则",
     variantTooltip: "变体：",
     cardBTitle: "区块 B：AI 工具权限开关",
     cardBDesc: "OpenCode 应用工具权限，已有规则仍可能决定例外。Antigravity 的开关只写入提示。Codex 只在支持的范围内收紧沙箱。",
-    permBashName: "禁止执行终端命令 (Bash / PowerShell)",
+    permBashName: "终端命令 (Bash / PowerShell)",
     permBashDesc: "OpenCode 的终端权限；Antigravity 和 Codex 只写入提示。",
-    permWriteName: "禁止修改或删除文件 (Write / Edit)",
+    permWriteName: "文件修改 (Write / Edit)",
     permWriteDesc: "OpenCode 的编辑权限。Codex 选择「禁止」会设为只读沙箱；「询问」只写入提示。",
-    permWebName: "禁止网络连接与网页读取 (Web / Fetch)",
+    permWebName: "网络与网页读取 (Web / Fetch)",
     permWebDesc: "OpenCode 的 webfetch 权限。Codex 选择「禁止」只限制沙箱网络，不控制网页搜索。",
     allow: "允许",
     ask: "询问",
@@ -2234,15 +2265,43 @@ function computeVariants(kw) {
   return [...new Set([s, s.toLowerCase(), s.toUpperCase(), cap])];
 }
 
+let keywordPreviewTimer;
+let previewRequest = 0;
+
 function updateKeywordPreview() {
+  clearTimeout(keywordPreviewTimer);
+  const request = ++previewRequest;
   const val = document.getElementById("keywordInput").value.trim();
   const el = document.getElementById("keywordPreview");
+  el.textContent = "";
   if (!val) {
-    el.textContent = "";
     return;
   }
-  const vars = computeVariants(val);
-  el.textContent = t().previewPrefix + vars.map(v => `**/*${v}*/**`).join("、");
+  if (/[*?\x00\r\n]/.test(val)) {
+    el.textContent = t().invalidKeyword;
+    return;
+  }
+  keywordPreviewTimer = setTimeout(async () => {
+    try {
+      const res = await apiFetch("/api/keyword-preview", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ keyword: val })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      if (request !== previewRequest) return;
+      el.textContent = [
+        t().previewPrefix,
+        `Antigravity (.geminiignore): ${data.ignore.join(" · ")}`,
+        `OpenCode (permissions): ${data.native.join(" · ")}`,
+        `OpenCode (permission): ${data.legacy.join(" · ")}`,
+        `Antigravity (GEMINI.md) / Codex (AGENTS.md) — ${t().guidanceOnly}: ${data.instruction}`
+      ].join("\n");
+    } catch (error) {
+      if (request === previewRequest) el.textContent = t().loadErrPrefix + error.message;
+    }
+  }, 150);
 }
 
 function renderStaticTexts() {
@@ -2424,7 +2483,6 @@ function render() {
       <div class="item-row">
         <div class="item-main">
           <div class="item-title">📁 ${escapeHtml(f)}</div>
-          <div class="item-sub">${escapeHtml(tr.rulePrefix)}${escapeHtml(f)}/**</div>
         </div>
         <button class="btn-danger-sm" onclick="removeFolder(${idx})">${escapeHtml(tr.remove)}</button>
       </div>
@@ -3115,7 +3173,7 @@ def _serve_panel(ports: range, *, has_discovery: bool) -> int:
             if self.path in ("/api/browse", "/api/pick-folder"):
                 selected = "C:/Users/YourName/Private" if DEMO_MODE else browse_folder_dialog()
                 self._send_json(200, {"path": selected})
-            elif self.path in ("/api/preview", "/api/save"):
+            elif self.path in ("/api/keyword-preview", "/api/preview", "/api/save"):
                 if (
                     len(self.headers.get_all("Content-Type", [])) != 1
                     or self.headers.get_content_type() != "application/json"
@@ -3136,6 +3194,9 @@ def _serve_panel(ports: range, *, has_discovery: bool) -> int:
                     payload = json.loads(raw.decode("utf-8"))
                     if not isinstance(payload, dict):
                         raise ValueError("Expected a JSON object.")
+                    if self.path == "/api/keyword-preview":
+                        self._send_json(200, _keyword_preview(payload.get("keyword")))
+                        return
                     preview = self.path == "/api/preview"
                     with _SAVE_LOCK:
                         if closing.is_set():
@@ -3146,7 +3207,8 @@ def _serve_panel(ports: range, *, has_discovery: bool) -> int:
                             threading.Timer(0.8, self.server.shutdown).start()
                     self._send_json(200, result)
                 except Exception as exc:
-                    write_log("儲存 /api/save 失敗：\n" + traceback.format_exc())
+                    if self.path != "/api/keyword-preview":
+                        write_log(f"{self.path} 失敗：\n" + traceback.format_exc())
                     self._send_json(400, {"ok": False, "error": str(exc)})
             elif self.path == "/api/shutdown":
                 with _SAVE_LOCK:
@@ -3209,6 +3271,9 @@ def _open_session(port: int, token: str) -> None:
 
 def main() -> int:
     if "--stop" in sys.argv:
+        if DEMO_MODE:
+            print("[Privacy Guard] --demo and --stop cannot be used together.", file=sys.stderr)
+            return 2
         if _existing_session(stop=True) or not RUNTIME_PATH.exists():
             return 0
         print("[Privacy Guard] No verified running instance could be stopped.", file=sys.stderr)
