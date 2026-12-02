@@ -2,6 +2,8 @@
 
 **[English](#english) | [繁體中文](#繁體中文) | [简体中文](#简体中文)**
 
+[Download the latest release / 下載最新版](https://github.com/RyanBNB/agent-privacy-guard/releases/latest) · [Changelog / 更新日誌](./CHANGELOG.md)
+
 ![Privacy Guard Console](./assets/preview.png)
 
 ---
@@ -36,13 +38,13 @@ Privacy Guard manages configuration. Prompts and tool-specific permissions do no
 ### 🚀 One-Click Installation (Windows)
 **Requires Python 3.11+ with tkinter.** Close any v1 panel before upgrading. Windows installs share profiles and logs in `%LOCALAPPDATA%\AgentPrivacyGuard`. If no shared profile exists, the launcher uses its own v1 profile; copies in other skill directories are preserved.
 
-1. Clone or download this repository.
+1. Download **Source code (zip)** from the [latest release](https://github.com/RyanBNB/agent-privacy-guard/releases/latest) and extract the whole archive.
 2. Double-click **`install.bat`** and choose your target(s):
    - `[1]` Antigravity (`~/.gemini/skills/privacy-guard/`, `~/.gemini/config/skills/privacy-guard/`, `~/.gemini/workflows/privacy-guard.md`)
    - `[2]` OpenCode (`~/.config/opencode/skills/privacy-guard/`)
    - `[3]` Codex (`~/.codex/skills/privacy-guard/`)
    - `[4]` All of the above
-3. The installer automatically registers the `PrivacyGuardOpenChrome` interactive scheduled task.
+3. The installer attempts to register `PrivacyGuardOpenChrome`. If registration fails, use `launch.bat` from the installed skill directory.
 4. Type `/privacy-guard` in Antigravity or double-click `launch.bat` to open the authenticated panel.
 
 ### 🛠️ Manual Installation
@@ -51,7 +53,12 @@ Privacy Guard manages configuration. Prompts and tool-specific permissions do no
 - **Codex**: Copy `skills/privacy-guard/*` into `%USERPROFILE%\.codex\skills\privacy-guard\`.
 
 ### 🧹 Uninstall
-Double-click **`uninstall.bat`** to remove the installed skill files, workflow, and `PrivacyGuardOpenChrome` scheduled task. Your existing config files and backups are preserved safely.
+Double-click **`uninstall.bat`** to remove the installed skill files, workflow, and `PrivacyGuardOpenChrome` scheduled task. Your profiles, applied settings, and backups stay in place; uninstalling does not undo applied rules.
+
+### Troubleshooting and recovery
+- **Session expired or port `18888` is busy:** Reopen the panel with `launch.bat`. If a different process is using the port, the launcher reports a conflict rather than reusing it. Check `%LOCALAPPDATA%\AgentPrivacyGuard\server.log` if startup fails.
+- **OpenCode JSONC or a permission conflict:** Leave your file in place. Disable OpenCode sync to apply your other tools, or review the reported conflict before trying again. No part of a rejected plan is applied.
+- **Restore an earlier setup:** Open the backup folder shown after applying, or browse `~/.gemini/privacy-guard-backups/`. In `manifest.json`, `target` is the original path and `original` is the backup filename. Compare the backup with any newer edits before restoring it. `original: null` means the target did not exist before that save.
 
 ---
 
@@ -68,7 +75,7 @@ Privacy Guard 管理設定；提示與個別工具的權限規則無法隔離敏
   - **匯出 / 匯入（`.json`）**：一鍵將所有設定檔與三工具綁定匯出為 `.json`，或匯入驗證後的設定檔（匯入前具確認提示）。
   - 可分別為 **Antigravity**、**OpenCode**、**Codex** 開關同步並指定綁定的設定檔，或一鍵「三個軟體全部套用目前設定檔」。
 - **跨工具設定同步與自動備份**：
-  - **Antigravity**：同步寫入 `~/.gemini/.geminiignore` 與 `~/.gemini/GEMINI.md`（完整保留使用者原有的自訂規則）。
+  - **Antigravity**：只更新 `~/.gemini/.geminiignore` 與 `~/.gemini/GEMINI.md` 裡 Privacy Guard 標記的區塊，保留區塊外的自訂規則。
   - **OpenCode**：合併 `~/.config/opencode/opencode.json` 的工具權限。偵測到 JSONC 或受管權限與手動編輯衝突時會停止套用。搜尋與終端機的權限範圍不同於檔案讀取。
   - **Codex**：在 `~/.codex/AGENTS.md` 寫入提示。選擇禁止編輯或網路可收緊 `~/.codex/config.toml` 的沙箱設定，不能停用終端機或網頁搜尋；選「允許」也不會解除 Codex 既有的限制。
   - 全新安裝需自行啟用同步。套用前會驗證整批變更並列出檔案；要變更的原檔與回復清單會備份至 `~/.gemini/privacy-guard-backups/`。中途失敗時，未被外部變更的檔案會回復。
@@ -85,13 +92,13 @@ Privacy Guard 管理設定；提示與個別工具的權限規則無法隔離敏
 ### 🚀 一鍵安裝（Windows）
 **需要 Python 3.11 以上，並包含 tkinter。** 升級前請先關閉 v1 面板。各工具共用 `%LOCALAPPDATA%\AgentPrivacyGuard` 的設定檔與日誌。若尚無共用設定檔，會沿用當前啟動器所在目錄的 v1 設定；其他技能目錄的舊檔仍會保留。
 
-1. 下載或克隆本專案。
+1. 到 [最新 Release](https://github.com/RyanBNB/agent-privacy-guard/releases/latest) 下載 **Source code (zip)**，並完整解壓縮。
 2. 雙擊 **`install.bat`** 並選擇安裝目標：
    - `[1]` Antigravity（`~/.gemini/skills/` 與 `~/.gemini/workflows/`）
    - `[2]` OpenCode（`~/.config/opencode/skills/`）
    - `[3]` Codex（`~/.codex/skills/`）
    - `[4]` 全部安裝
-3. 安裝程式會自動註冊互動式排程任務 `PrivacyGuardOpenChrome`。
+3. 安裝程式會嘗試註冊互動式排程 `PrivacyGuardOpenChrome`。若註冊失敗，可直接使用已安裝技能目錄中的 `launch.bat`。
 4. 在 Antigravity 輸入 `/privacy-guard`，或雙擊 `launch.bat` 開啟面板。
 
 ### 🛠️ 手動安裝
@@ -100,7 +107,12 @@ Privacy Guard 管理設定；提示與個別工具的權限規則無法隔離敏
 - **Codex**：將 `skills/privacy-guard/*` 複製到 `%USERPROFILE%\.codex\skills\privacy-guard\`。
 
 ### 🧹 移除安裝
-雙擊 **`uninstall.bat`** 即可一鍵移除已安裝的 Skill、Workflow 與 `PrivacyGuardOpenChrome` 排程任務（會安全保留您既有的設定檔與備份紀錄）。
+雙擊 **`uninstall.bat`** 可移除 Skill、Workflow 與 `PrivacyGuardOpenChrome` 排程。設定檔、已套用的規則與備份會保留；卸載不會撤銷已套用的規則。
+
+### 疑難排解與回復
+- **工作階段過期或 `18888` 已被占用：** 用 `launch.bat` 重新開啟面板。若連接埠被其他程式使用，啟動器會報告衝突，不會沿用該程式。啟動失敗可查看 `%LOCALAPPDATA%\AgentPrivacyGuard\server.log`。
+- **OpenCode 使用 JSONC 或遇到權限衝突：** 保留原檔。可先停用 OpenCode 同步，讓其他工具照常套用；也可以檢查畫面顯示的衝突再重試。驗證未通過的變更不會套用。
+- **需要回復舊設定：** 開啟套用後顯示的備份目錄，或到 `~/.gemini/privacy-guard-backups/` 找對應批次。`manifest.json` 的 `target` 是原本的路徑，`original` 是備份檔名；回復前請和目前的檔案比對，以免蓋掉新版編輯。`original: null` 代表該檔案在儲存前不存在。
 
 ---
 
@@ -117,7 +129,7 @@ Privacy Guard 管理配置；提示和单个工具的权限规则不能隔离敏
   - **导出 / 导入（`.json`）**：一键将所有配置文件与三工具绑定导出为 `.json`，或导入校验后的配置文件（导入前带确认提示）。
   - 可分别为 **Antigravity**、**OpenCode**、**Codex** 开关同步并指定绑定的配置文件，或一键全部应用当前配置。
 - **跨工具配置同步与自动备份**：
-  - **Antigravity**：同步写入 `~/.gemini/.geminiignore` 与 `~/.gemini/GEMINI.md`（完整保留用户原有自定义规则）。
+  - **Antigravity**：只更新 `~/.gemini/.geminiignore` 和 `~/.gemini/GEMINI.md` 中 Privacy Guard 标记的区块，保留区块外的自定义规则。
   - **OpenCode**：合并 `~/.config/opencode/opencode.json` 的工具权限。发现 JSONC 或托管权限与手动修改冲突时会停止应用。搜索和终端的权限范围与文件读取不同。
   - **Codex**：在 `~/.codex/AGENTS.md` 写入提示。禁止编辑或网络可收紧 `~/.codex/config.toml` 的沙箱配置，不能禁用终端或网页搜索；选择「允许」不会解除 Codex 已有的限制。
   - 全新安装需自行启用同步。应用前会验证全部改动并列出文件；将修改的原文件与恢复清单会备份至 `~/.gemini/privacy-guard-backups/`。中途失败时，未被外部修改的文件会恢复。
@@ -134,13 +146,13 @@ Privacy Guard 管理配置；提示和单个工具的权限规则不能隔离敏
 ### 🚀 一键安装（Windows）
 **需要 Python 3.11 或更高版本，并包含 tkinter。** 升级前请关闭 v1 面板。各工具共享 `%LOCALAPPDATA%\AgentPrivacyGuard` 下的配置和日志。如果没有共享配置，会沿用当前启动器目录的 v1 配置；其他技能目录的旧文件会保留。
 
-1. 下载或克隆本仓库。
+1. 在 [最新 Release](https://github.com/RyanBNB/agent-privacy-guard/releases/latest) 下载 **Source code (zip)** 并完整解压。
 2. 双击 **`install.bat`** 并选择安装目标：
    - `[1]` Antigravity（`~/.gemini/skills/` 与 `~/.gemini/workflows/`）
    - `[2]` OpenCode（`~/.config/opencode/skills/`）
    - `[3]` Codex（`~/.codex/skills/`）
    - `[4]` 全部安装
-3. 安装程序会自动注册交互式计划任务 `PrivacyGuardOpenChrome`。
+3. 安装程序会尝试注册交互式计划任务 `PrivacyGuardOpenChrome`。若注册失败，请使用已安装技能目录中的 `launch.bat`。
 4. 在 Antigravity 中输入 `/privacy-guard`，或双击 `launch.bat` 打开面板。
 
 ### 🛠️ 手动安装
@@ -149,7 +161,12 @@ Privacy Guard 管理配置；提示和单个工具的权限规则不能隔离敏
 - **Codex**：将 `skills/privacy-guard/*` 复制到 `%USERPROFILE%\.codex\skills\privacy-guard\`。
 
 ### 🧹 卸载
-双击 **`uninstall.bat`** 即可一键移除已安装的 Skill、Workflow 与 `PrivacyGuardOpenChrome` 计划任务（会安全保留您的现有配置文件与备份）。
+双击 **`uninstall.bat`** 可移除 Skill、Workflow 和 `PrivacyGuardOpenChrome` 计划任务。配置文件、已应用的规则和备份会保留；卸载不会撤销已应用的规则。
+
+### 故障排查与恢复
+- **会话过期或 `18888` 已被占用：** 使用 `launch.bat` 重新打开面板。若端口已被其他程序占用，启动器会报告冲突，不会复用该程序。启动失败时可查看 `%LOCALAPPDATA%\AgentPrivacyGuard\server.log`。
+- **OpenCode 使用 JSONC 或发生权限冲突：** 保留原文件。可先关闭 OpenCode 同步，再应用其他工具的设置；也可查看冲突后重试。验证失败的变更不会应用。
+- **需要恢复旧配置：** 打开应用后显示的备份目录，或到 `~/.gemini/privacy-guard-backups/` 找到对应批次。`manifest.json` 的 `target` 是原路径，`original` 是备份文件名；恢复前请与当前文件比较。`original: null` 表示该文件在保存前不存在。
 
 ---
 
