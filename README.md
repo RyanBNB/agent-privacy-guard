@@ -36,7 +36,7 @@ Privacy Guard manages configuration. Prompts and tool-specific permissions do no
 - **Safe Demo Mode**: Run `python skills/privacy-guard/ui.py --demo` to preview the UI with sample data without touching real config files.
 
 ### 🚀 One-Click Installation (Windows)
-**Requires Python 3.11+ with tkinter.** Close any v1 panel before upgrading. Windows installs share profiles and logs in `%LOCALAPPDATA%\AgentPrivacyGuard`. If no shared profile exists, the launcher uses its own v1 profile; copies in other skill directories are preserved.
+**Requires Python 3.11+ with tkinter.** Close any older panel before upgrading. v3 reuses your shared v2 profiles in `%LOCALAPPDATA%\AgentPrivacyGuard`. If no shared profile exists, the launcher uses its own v1 profile; copies in other skill directories are preserved.
 
 1. Download **Source code (zip)** from the [latest release](https://github.com/RyanBNB/agent-privacy-guard/releases/latest) and extract the whole archive.
 2. Double-click **`install.bat`** and choose your target(s):
@@ -56,7 +56,7 @@ Privacy Guard manages configuration. Prompts and tool-specific permissions do no
 Double-click **`uninstall.bat`** to remove the installed skill files, workflow, and `PrivacyGuardOpenChrome` scheduled task. Your profiles, applied settings, and backups stay in place; uninstalling does not undo applied rules.
 
 ### Troubleshooting and recovery
-- **Session expired or port `18888` is busy:** Reopen the panel with `launch.bat`. If a different process is using the port, the launcher reports a conflict rather than reusing it. Check `%LOCALAPPDATA%\AgentPrivacyGuard\server.log` if startup fails.
+- **Session expired or port `18888` is busy:** Use `launch.bat`. It reopens a verified session on its actual port, or tries `18888` through `18899` in order for a new session. If none is available, see `%LOCALAPPDATA%\AgentPrivacyGuard\server.log` and retry once a port is free. Uninstall only requests shutdown from a verified session.
 - **OpenCode JSONC or a permission conflict:** Leave your file in place. Disable OpenCode sync to apply your other tools, or review the reported conflict before trying again. No part of a rejected plan is applied.
 - **Restore an earlier setup:** Open the backup folder shown after applying, or browse `~/.gemini/privacy-guard-backups/`. In `manifest.json`, `target` is the original path and `original` is the backup filename. Compare the backup with any newer edits before restoring it. `original: null` means the target did not exist before that save.
 
@@ -90,7 +90,7 @@ Privacy Guard 管理配置；提示和单个工具的权限规则不能隔离敏
 - **安全演示模式（Demo Mode）**：运行 `python skills/privacy-guard/ui.py --demo` 即可使用演示数据预览界面，不会读取或改动真实配置文件。
 
 ### 🚀 一键安装（Windows）
-**需要 Python 3.11 或更高版本，并包含 tkinter。** 升级前请关闭 v1 面板。各工具共享 `%LOCALAPPDATA%\AgentPrivacyGuard` 下的配置和日志。如果没有共享配置，会沿用当前启动器目录的 v1 配置；其他技能目录的旧文件会保留。
+**需要 Python 3.11 或更高版本，并包含 tkinter。** 升级前请关闭旧版面板。v3 会沿用 `%LOCALAPPDATA%\AgentPrivacyGuard` 下的 v2 共享配置。如果没有共享配置，会沿用当前启动器目录的 v1 配置；其他技能目录的旧文件会保留。
 
 1. 在 [最新 Release](https://github.com/RyanBNB/agent-privacy-guard/releases/latest) 下载 **Source code (zip)** 并完整解压。
 2. 双击 **`install.bat`** 并选择安装目标：
@@ -110,7 +110,7 @@ Privacy Guard 管理配置；提示和单个工具的权限规则不能隔离敏
 双击 **`uninstall.bat`** 可移除 Skill、Workflow 和 `PrivacyGuardOpenChrome` 计划任务。配置文件、已应用的规则和备份会保留；卸载不会撤销已应用的规则。
 
 ### 故障排查与恢复
-- **会话过期或 `18888` 已被占用：** 使用 `launch.bat` 重新打开面板。若端口已被其他程序占用，启动器会报告冲突，不会复用该程序。启动失败时可查看 `%LOCALAPPDATA%\AgentPrivacyGuard\server.log`。
+- **会话过期或 `18888` 已被占用：** 使用 `launch.bat`。启动器会在实际端口重新打开已验证的会话；新建会话时则依次尝试 `18888` 至 `18899`。如果全部不可用，请查看 `%LOCALAPPDATA%\AgentPrivacyGuard\server.log`，待有空闲端口后重试。卸载只会向通过身份验证的面板发送关闭请求。
 - **OpenCode 使用 JSONC 或发生权限冲突：** 保留原文件。可先关闭 OpenCode 同步，再应用其他工具的设置；也可查看冲突后重试。验证失败的变更不会应用。
 - **需要恢复旧配置：** 打开应用后显示的备份目录，或到 `~/.gemini/privacy-guard-backups/` 找到对应批次。`manifest.json` 的 `target` 是原路径，`original` 是备份文件名；恢复前请与当前文件比较。`original: null` 表示该文件在保存前不存在。
 
@@ -144,7 +144,7 @@ Privacy Guard 管理設定；提示與個別工具的權限規則無法隔離敏
 - **安全展示模式（Demo Mode）**：執行 `python skills/privacy-guard/ui.py --demo` 即可載入展示假資料預覽介面，不會讀取或修改本機真實設定檔。
 
 ### 🚀 一鍵安裝（Windows）
-**需要 Python 3.11 以上，並包含 tkinter。** 升級前請先關閉 v1 面板。各工具共用 `%LOCALAPPDATA%\AgentPrivacyGuard` 的設定檔與日誌。若尚無共用設定檔，會沿用當前啟動器所在目錄的 v1 設定；其他技能目錄的舊檔仍會保留。
+**需要 Python 3.11 以上，並包含 tkinter。** 升級前請先關閉舊版面板。v3 會沿用 `%LOCALAPPDATA%\AgentPrivacyGuard` 的 v2 共用設定檔。若尚無共用設定檔，會沿用當前啟動器所在目錄的 v1 設定；其他技能目錄的舊檔仍會保留。
 
 1. 到 [最新 Release](https://github.com/RyanBNB/agent-privacy-guard/releases/latest) 下載 **Source code (zip)**，並完整解壓縮。
 2. 雙擊 **`install.bat`** 並選擇安裝目標：
@@ -164,7 +164,7 @@ Privacy Guard 管理設定；提示與個別工具的權限規則無法隔離敏
 雙擊 **`uninstall.bat`** 可移除 Skill、Workflow 與 `PrivacyGuardOpenChrome` 排程。設定檔、已套用的規則與備份會保留；卸載不會撤銷已套用的規則。
 
 ### 疑難排解與回復
-- **工作階段過期或 `18888` 已被占用：** 用 `launch.bat` 重新開啟面板。若連接埠被其他程式使用，啟動器會報告衝突，不會沿用該程式。啟動失敗可查看 `%LOCALAPPDATA%\AgentPrivacyGuard\server.log`。
+- **工作階段過期或 `18888` 已被占用：** 使用 `launch.bat`。啟動器會在實際埠號重新開啟已驗證的面板；建立新工作階段時則依序嘗試 `18888` 至 `18899`。若全數不可用，可查看 `%LOCALAPPDATA%\AgentPrivacyGuard\server.log`，等有可用埠號再重試。卸載只會向通過身分驗證的面板送出關閉請求。
 - **OpenCode 使用 JSONC 或遇到權限衝突：** 保留原檔。可先停用 OpenCode 同步，讓其他工具照常套用；也可以檢查畫面顯示的衝突再重試。驗證未通過的變更不會套用。
 - **需要回復舊設定：** 開啟套用後顯示的備份目錄，或到 `~/.gemini/privacy-guard-backups/` 找對應批次。`manifest.json` 的 `target` 是原本的路徑，`original` 是備份檔名；回復前請和目前的檔案比對，以免蓋掉新版編輯。`original: null` 代表該檔案在儲存前不存在。
 

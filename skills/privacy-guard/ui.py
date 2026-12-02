@@ -8,6 +8,7 @@ http.server, tkinter.filedialog, json, pathlib, shutil, socket, subprocess, thre
 from __future__ import annotations
 
 import datetime
+import errno
 import hashlib
 import hmac
 import json
@@ -43,6 +44,7 @@ LEGACY_PROFILES_PATH = SKILL_DIR / "profiles.json"
 RUNTIME_PATH = STATE_DIR / "session.json"
 
 DEFAULT_PORT = 18888
+PORT_COUNT = 12  # 18888 through 18899, inclusive
 DEMO_MODE = "--demo" in sys.argv
 _BROWSE_LOCK = threading.Lock()
 _SAVE_LOCK = threading.Lock()
@@ -2869,7 +2871,7 @@ init();
 
 
 # ---------------------------------------------------------------------------
-# 本機 HTTP 伺服器、Windows 原生資料夾選擇視窗與固定埠啟動
+# 本機 HTTP 伺服器、Windows 原生資料夾選擇視窗與備援埠啟動
 # ---------------------------------------------------------------------------
 
 def write_log(message: str) -> None:
@@ -2927,16 +2929,20 @@ def _session_proof(token: str, challenge: str) -> str:
     return hmac.digest(token.encode("ascii"), challenge.encode("ascii"), "sha256").hex()
 
 
-def _existing_session(*, stop: bool = False) -> str | None:
+def _existing_session(*, stop: bool = False) -> tuple[int, str] | None:
     """Verify a running instance before opening its UI or sending it a capability."""
     if not RUNTIME_PATH.is_file():
         return None
     try:
-        token = json.loads(RUNTIME_PATH.read_bytes())["token"]
+        record = json.loads(RUNTIME_PATH.read_bytes())
+        token = record["token"]
+        port = record.get("port", DEFAULT_PORT)  # v2 stored only the token.
+        if type(port) is not int or not DEFAULT_PORT <= port < DEFAULT_PORT + PORT_COUNT:
+            return None
         if not re.fullmatch(r"[A-Za-z0-9_-]{43}", token):
             return None
         challenge = secrets.token_hex(16)
-        conn = HTTPConnection("127.0.0.1", DEFAULT_PORT, timeout=2)
+        conn = HTTPConnection("127.0.0.1", port, timeout=2)
         try:
             conn.request("GET", f"/health/{challenge}")
             response = conn.getresponse()
@@ -2946,6 +2952,7 @@ def _existing_session(*, stop: bool = False) -> str | None:
             if stop:
                 if conn.sock is None:
                     return None
+                conn.auto_open = False  # Never reconnect with credentials after the proof.
                 conn.request("POST", "/api/shutdown", headers={API_HEADER: token})
                 response = conn.getresponse()
                 if response.status != 200:
@@ -2953,10 +2960,10 @@ def _existing_session(*, stop: bool = False) -> str | None:
                 response.read()
                 for _ in range(30):
                     if not RUNTIME_PATH.exists():
-                        return token
+                        return port, token
                     time.sleep(0.1)
                 return None
-            return token
+            return port, token
         finally:
             conn.close()
     except Exception:
@@ -2986,10 +2993,49 @@ class LoopbackServer(ThreadingHTTPServer):
         super().server_bind()
 
 
+def _claim_session(lock_file) -> bool:
+    """One managed server per state directory; the OS releases this lock on exit."""
+    try:
+        if os.name == "nt":
+            import msvcrt
+            lock_file.seek(0)
+            msvcrt.locking(lock_file.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as exc:
+        if exc.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
+            raise
+        return False
+    return True
+
+
 def run_server() -> int:
-    """Start the loopback UI and create a capability for this session."""
+    """Coordinate managed launchers before choosing a port or opening the browser."""
     target_port = _parse_port_arg()
-    has_discovery = not DEMO_MODE and target_port == DEFAULT_PORT
+    if DEMO_MODE or target_port != DEFAULT_PORT:
+        return _serve_panel(range(target_port, target_port + 1), has_discovery=False)
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    with (STATE_DIR / "session.lock").open("a+b") as lock_file:
+        deadline = time.monotonic() + 5
+        while not _claim_session(lock_file):
+            existing = _existing_session()
+            if existing:
+                _open_session(*existing)
+                return 0
+            if time.monotonic() >= deadline:
+                print("[Privacy Guard] Another panel is starting or cannot be verified. Retry shortly.", file=sys.stderr)
+                return 1
+            time.sleep(0.1)
+        # A running v2 server does not hold a lock; verify it before starting v3.
+        existing = _existing_session()
+        if existing:
+            _open_session(*existing)
+            return 0
+        return _serve_panel(range(DEFAULT_PORT, DEFAULT_PORT + PORT_COUNT), has_discovery=True)
+
+
+def _serve_panel(ports: range, *, has_discovery: bool) -> int:
     token = secrets.token_urlsafe(32)
     server = None
     origin = ""
@@ -3111,21 +3157,26 @@ def run_server() -> int:
             else:
                 self.send_error(404)
 
-    try:
-        server = LoopbackServer(("127.0.0.1", target_port), Handler)
-    except OSError as exc:
-        existing = _existing_session() if has_discovery else None
-        if existing:
-            _open_session(DEFAULT_PORT, existing)
-            return 0
-        write_log(f"Cannot listen on 127.0.0.1:{target_port}: {exc}")
-        print(f"[Privacy Guard] Cannot listen on 127.0.0.1:{target_port}: {exc}", file=sys.stderr)
+    for port in ports:
+        try:
+            server = LoopbackServer(("127.0.0.1", port), Handler)
+            break
+        except OSError as exc:
+            error = f"Cannot listen on 127.0.0.1:{port}: {exc}"
+            if exc.errno != errno.EADDRINUSE and getattr(exc, "winerror", None) not in (10013, 10048):
+                break
+    else:
+        if len(ports) > 1:
+            error = f"Cannot listen: no available loopback port in {ports[0]}-{ports[-1]}."
+    if server is None:
+        write_log(error)
+        print(f"[Privacy Guard] {error}", file=sys.stderr)
         return 1
     try:
         host = f"127.0.0.1:{server.server_address[1]}"
         origin = f"http://{host}"
         if has_discovery:
-            _atomic_write(RUNTIME_PATH, json.dumps({"token": token}).encode("utf-8"))
+            _atomic_write(RUNTIME_PATH, _json_bytes({"port": server.server_address[1], "token": token}))
         write_log(f"伺服器已啟動於 {origin}/ (PID={os.getpid()})")
         _open_session(server.server_address[1], token)
         server.serve_forever()

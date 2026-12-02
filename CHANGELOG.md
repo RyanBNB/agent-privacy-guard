@@ -1,5 +1,16 @@
 # 更新日誌 / Changelog
 
+## v3.0.0 — 2026-12-02
+
+- **自動選埠**：啟動器先試 `127.0.0.1:18888`；若被占用，依序嘗試 `18889` 至 `18899`。整段都無法使用時會顯示錯誤，不會要求關閉其他程式。
+- **重開與卸載**：工作階段檔現在會記錄實際埠號。重開面板或執行卸載時，會先驗證該埠上的服務身分，再開啟面板或送出關閉請求。仍可辨識 v2 僅記錄權杖的工作階段。
+- **同時啟動**：雙擊啟動器和透過排程開啟面板時，即使同時觸發，也只會建立一個受管理的工作階段。
+- **驗證**：在專案根目錄執行 `python -m unittest` 即可跑完整測試。新增測試涵蓋備援埠、並行啟動、重新開啟、卸載後原服務仍可連線，以及整段埠號都不可用的情況。
+
+**升級方式：** 先關閉舊版面板，下載 v3 的 **Source code (zip)**，解壓後執行 `install.bat`，選擇原先安裝的工具。v2 的共用設定檔無須重新匯入。
+
+**English:** The launcher tries loopback ports `18888` through `18899` and remembers the selected port. Concurrent launches share one verified session. Reopening and uninstalling work on a fallback port without stopping the application that owns the original port. Close the old panel and run the v3 installer to upgrade; existing v2 profiles are reused.
+
 ## v2.0.0 — 2026-12-02
 
 ### 改了什麼

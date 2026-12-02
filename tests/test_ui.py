@@ -1,12 +1,17 @@
 import contextlib
+import errno
 import http.client
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import io
 import json
 import os
 from pathlib import Path
+import shutil
 import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import tomllib
 import unittest
 from unittest.mock import patch
@@ -214,12 +219,103 @@ class ServerTests(unittest.TestCase):
         self.addCleanup(self.finish, process)
         first_url = process.stdout.readline().strip()
         self.assertIn(f"127.0.0.1:{port}/#", first_url)
+        # v2 recorded only the token; discovery and stop must default to its original port.
+        record = Path(root) / "AgentPrivacyGuard" / "session.json"
+        token = json.loads(record.read_bytes())["token"]
+        record.write_text(json.dumps({"token": token}), encoding="utf-8")
         repeat = subprocess.run(command, cwd=SKILL, env=env, capture_output=True, text=True, timeout=5)
         self.assertEqual(repeat.returncode, 0, repeat.stderr)
         self.assertTrue(repeat.stdout.strip() == first_url, "Second launcher did not reuse the verified instance")
         stop = subprocess.run([*command, "--stop"], cwd=SKILL, env=env, capture_output=True, text=True, timeout=7)
         self.assertEqual(stop.returncode, 0, stop.stderr)
         self.assertEqual(process.wait(timeout=5), 0)
+
+    def test_fallback_concurrent_reopen_and_uninstall_leave_other_service_running(self):
+        requests = []
+
+        class OtherApp(BaseHTTPRequestHandler):
+            def do_GET(self):
+                requests.append((self.path, self.headers.get(ui.API_HEADER)))
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"other app")
+
+            def do_POST(self):
+                requests.append((self.path, self.headers.get(ui.API_HEADER)))
+                self.send_error(403)
+
+            def log_message(self, *args):
+                pass
+
+        while True:
+            other = ThreadingHTTPServer(("127.0.0.1", 0), OtherApp)
+            if other.server_port + ui.PORT_COUNT <= 65536:
+                break
+            other.server_close()
+        self.enterContext(other)
+        threading.Thread(target=other.serve_forever, daemon=True).start()
+        self.addCleanup(other.shutdown)
+        port = other.server_port
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        env = {**os.environ, "LOCALAPPDATA": str(root), "USERPROFILE": str(root / "home")}
+        package = root / "package"
+        skill = package / "skills" / "privacy-guard"
+        skill.mkdir(parents=True)
+        # Keep this test away from the user's real ports, skill folders and scheduled task.
+        source = (SKILL / "ui.py").read_text(encoding="utf-8")
+        self.assertIn("DEFAULT_PORT = 18888", source)
+        (skill / "ui.py").write_text(source.replace("DEFAULT_PORT = 18888", f"DEFAULT_PORT = {port}"), encoding="utf-8")
+        runtime = root / "AgentPrivacyGuard" / "session.json"
+        runtime.parent.mkdir()
+        # Simulate a stale v2 record pointing at an unrelated service.
+        runtime.write_text(json.dumps({"token": "A" * 43}), encoding="utf-8")
+        cmd = [sys.executable, "-u", str(skill / "ui.py")]
+        launches = []
+        for _ in range(2):
+            process = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            self.addCleanup(self.finish, process)
+            launches.append(process)
+        urls = [process.stdout.readline().strip().split()[-1] for process in launches]
+        self.assertTrue(urls[0] == urls[1], "Concurrent launches must share one verified session")
+        chosen = urlsplit(urls[0]).port
+        self.assertLess(port, chosen)
+        self.assertLess(chosen, port + ui.PORT_COUNT)
+        self.assertEqual(json.loads(runtime.read_bytes())["port"], chosen)
+
+        reopen = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=8)
+        self.assertEqual(reopen.returncode, 0, reopen.stderr)
+        self.assertTrue(reopen.stdout.strip().endswith(urls[0]), "Reopen must reuse the fallback instance")
+        if os.name == "nt":
+            shutil.copy2(SKILL.parents[1] / "uninstall.bat", package)
+            shutil.copy2(SKILL / "open_chrome.ps1", skill / "real-launcher.ps1")
+            (skill / "open_chrome.ps1").write_text(
+                "param([switch]$Stop, [switch]$Unregister)\n"
+                "if ($Unregister) { exit 0 }\n"
+                "if (-not $Stop) { exit 1 }\n"
+                "& (Join-Path $PSScriptRoot 'real-launcher.ps1') -Stop\nexit $LASTEXITCODE\n",
+                encoding="ascii",
+            )
+            stop_cmd = ["cmd.exe", "/d", "/c", "uninstall.bat", "--yes"]
+        else:
+            stop_cmd = [*cmd, "--stop"]
+        stop = subprocess.run(stop_cmd, cwd=package, env=env, capture_output=True, timeout=20)
+        self.assertEqual(stop.returncode, 0, stop.stderr)
+        for process in launches:
+            self.assertEqual(process.wait(timeout=5), 0)
+        self.assertFalse(runtime.exists())
+        self.assertTrue(requests and all(path.startswith("/health/") and token is None for path, token in requests))
+        self.assertEqual(self.request(urlsplit(f"http://127.0.0.1:{port}"), "GET", "/")[1], b"other app")
+
+    def test_exhausted_port_range_leaves_no_session(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        record = root / "session.json"
+        with patch.multiple(ui, STATE_DIR=root, RUNTIME_PATH=record, SERVER_LOG_PATH=root / "server.log"), \
+                patch.object(ui, "LoopbackServer", side_effect=OSError(errno.EADDRINUSE, "busy")) as bind, \
+                contextlib.redirect_stderr(io.StringIO()) as errors:
+            self.assertEqual(ui.run_server(), 1)
+        self.assertEqual([call.args[0][1] for call in bind.call_args_list], list(range(18888, 18900)))
+        self.assertIn("18888-18899", errors.getvalue())
+        self.assertFalse(record.exists())
 
 
 if __name__ == "__main__":
