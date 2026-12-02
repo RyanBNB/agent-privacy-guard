@@ -9,6 +9,8 @@
 <a id="english"></a>
 ## English
 
+Privacy Guard manages configuration. Prompts and tool-specific permissions do not isolate files from every access path.
+
 **Agent Privacy Guard** is a zero-dependency local visual web console (Python stdlib + pure HTML/CSS/JS) for centrally managing blocked folders, case-variant keyword masks, and AI tool execution permissions across **Antigravity**, **OpenCode**, and **OpenAI Codex CLI**.
 
 ### ✨ Key Features
@@ -18,9 +20,9 @@
   - Independently enable/disable sync and assign a profile per tool (**Antigravity**, **OpenCode**, **Codex**), or click **Apply Current Profile to All 3 Tools**.
 - **Cross-Tool Config Sync with Automatic Backups**:
   - **Antigravity**: `~/.gemini/.geminiignore` & `~/.gemini/GEMINI.md` (preserves unmanaged user rules).
-  - **OpenCode**: `~/.config/opencode/opencode.json` (preserves `provider`, `plugin`, `mcp`, etc.).
-  - **Codex**: `~/.codex/AGENTS.md` (managed marker block) & `~/.codex/config.toml` (`approval_policy`, `sandbox_mode`, `network_access`, validated with `tomllib` while preserving existing TOML sections).
-  - Every save creates a timestamped backup under `~/.gemini/privacy-guard-backups/<timestamp>/`.
+  - **OpenCode**: Merges tool permissions in `~/.config/opencode/opencode.json`. JSONC or edits conflicting with managed permissions stop the save. Search and shell have different permission scopes from file reads.
+  - **Codex**: Writes guidance to `~/.codex/AGENTS.md`. Denying edits or network access can tighten `sandbox_mode` or workspace networking in `~/.codex/config.toml`; this does not disable shell or web search. An `Allow` selection does not loosen existing Codex restrictions.
+  - New installations require opting in to sync. The panel validates the plan and lists the changed files before applying. Changed files are backed up under `~/.gemini/privacy-guard-backups/` with a restore manifest. If a write fails, prior changes are rolled back where the files have not changed externally.
 - **Modern Offline-First UI**:
   - **3 Languages**: English / 繁體中文 / 简体中文 (auto-detected & persisted in `localStorage`).
   - **4 Themes**: Linear Dark, Notion Light, Frosted Glass, and Terminal.
@@ -28,18 +30,20 @@
   - **Tag Cloud**: Compact horizontal keyword badges with auto-generated case variants.
 - **Windows-Native Ergonomics**:
   - Native Windows folder picker executed in an isolated short-lived subprocess so the UI server never blocks.
-  - Interactive Windows Scheduled Task (`PrivacyGuardOpenChrome`) launches `ui.py` silently on `http://127.0.0.1:18888/` and brings Chrome/browser to the foreground when running `/privacy-guard`.
+  - The Windows task (`PrivacyGuardOpenChrome`) opens the authenticated local panel in your default browser.
 - **Safe Demo Mode**: Run `python skills/privacy-guard/ui.py --demo` to preview the UI with sample data without touching real config files.
 
 ### 🚀 One-Click Installation (Windows)
+**Requires Python 3.11+ with tkinter.** Close any v1 panel before upgrading. Windows installs share profiles and logs in `%LOCALAPPDATA%\AgentPrivacyGuard`. If no shared profile exists, the launcher uses its own v1 profile; copies in other skill directories are preserved.
+
 1. Clone or download this repository.
 2. Double-click **`install.bat`** and choose your target(s):
    - `[1]` Antigravity (`~/.gemini/skills/privacy-guard/`, `~/.gemini/config/skills/privacy-guard/`, `~/.gemini/workflows/privacy-guard.md`)
    - `[2]` OpenCode (`~/.config/opencode/skills/privacy-guard/`)
    - `[3]` Codex (`~/.codex/skills/privacy-guard/`)
-   - `[4]` All of the above (Default)
+   - `[4]` All of the above
 3. The installer automatically registers the `PrivacyGuardOpenChrome` interactive scheduled task.
-4. Type `/privacy-guard` in Antigravity or double-click `launch.bat` to open `http://127.0.0.1:18888/`.
+4. Type `/privacy-guard` in Antigravity or double-click `launch.bat` to open the authenticated panel.
 
 ### 🛠️ Manual Installation
 - **Antigravity**: Copy `skills/privacy-guard/*` into `%USERPROFILE%\.gemini\skills\privacy-guard\` (and `SKILL.md` into `%USERPROFILE%\.gemini\config\skills\privacy-guard\`), and copy `workflows/privacy-guard.md` into `%USERPROFILE%\.gemini\workflows\`.
@@ -54,6 +58,8 @@ Double-click **`uninstall.bat`** to remove the installed skill files, workflow, 
 <a id="繁體中文"></a>
 ## 繁體中文
 
+Privacy Guard 管理設定；提示與個別工具的權限規則無法隔離敏感檔案的所有存取途徑。
+
 **Agent Privacy Guard** 是一個零外部套件依賴（僅使用 Python 內建標準函式庫與純原生 HTML/CSS/JS）的本機視覺化控制台，用來統一管理 **Antigravity**、**OpenCode** 與 **OpenAI Codex CLI** 的敏感資料夾屏蔽、關鍵字遮罩與 AI 工具執行權限。
 
 ### ✨ 功能特色
@@ -63,9 +69,9 @@ Double-click **`uninstall.bat`** to remove the installed skill files, workflow, 
   - 可分別為 **Antigravity**、**OpenCode**、**Codex** 開關同步並指定綁定的設定檔，或一鍵「三個軟體全部套用目前設定檔」。
 - **跨工具設定同步與自動備份**：
   - **Antigravity**：同步寫入 `~/.gemini/.geminiignore` 與 `~/.gemini/GEMINI.md`（完整保留使用者原有的自訂規則）。
-  - **OpenCode**：同步更新 `~/.config/opencode/opencode.json`（保留既有 `provider`、`plugin`、`mcp` 等欄位）。
-  - **Codex**：同步寫入 `~/.codex/AGENTS.md`（使用標記區塊保留既有內容）與 `~/.codex/config.toml`（設定 `approval_policy`、`sandbox_mode` 與 `network_access`，寫入前以 `tomllib` 驗證語法合法性）。
-  - 每次儲存皆自動備份至 `~/.gemini/privacy-guard-backups/<timestamp>/`。
+  - **OpenCode**：合併 `~/.config/opencode/opencode.json` 的工具權限。偵測到 JSONC 或受管權限與手動編輯衝突時會停止套用。搜尋與終端機的權限範圍不同於檔案讀取。
+  - **Codex**：在 `~/.codex/AGENTS.md` 寫入提示。選擇禁止編輯或網路可收緊 `~/.codex/config.toml` 的沙箱設定，不能停用終端機或網頁搜尋；選「允許」也不會解除 Codex 既有的限制。
+  - 全新安裝需自行啟用同步。套用前會驗證整批變更並列出檔案；要變更的原檔與回復清單會備份至 `~/.gemini/privacy-guard-backups/`。中途失敗時，未被外部變更的檔案會回復。
 - **高質感離線可用介面**：
   - **三語即時切換**：English / 繁體中文 / 简体中文（支援自動偵測並透過 `localStorage` 記憶）。
   - **4 套質感主題**：Linear 質感黑、Notion 極簡白、霧面毛玻璃、終端機風格。
@@ -73,18 +79,20 @@ Double-click **`uninstall.bat`** to remove the installed skill files, workflow, 
   - **關鍵字標籤雲**：以橫向流動 Badge 顯示關鍵字與自動大小寫變體數量。
 - **Windows 原生體驗最佳化**：
   - 使用獨立短命 Python 子程序執行 `tkinter` 原生資料夾選擇視窗，避免 HTTP 執行緒卡死。
-  - 透過 Windows 互動式排程任務 `PrivacyGuardOpenChrome` 啟動無黑框伺服器（固定綁定 `http://127.0.0.1:18888/`）並將瀏覽器拉到最前景。
+  - Windows 互動式排程任務 `PrivacyGuardOpenChrome` 會在預設瀏覽器開啟有工作階段驗證的本機面板。
 - **安全展示模式（Demo Mode）**：執行 `python skills/privacy-guard/ui.py --demo` 即可載入展示假資料預覽介面，不會讀取或修改本機真實設定檔。
 
 ### 🚀 一鍵安裝（Windows）
+**需要 Python 3.11 以上，並包含 tkinter。** 升級前請先關閉 v1 面板。各工具共用 `%LOCALAPPDATA%\AgentPrivacyGuard` 的設定檔與日誌。若尚無共用設定檔，會沿用當前啟動器所在目錄的 v1 設定；其他技能目錄的舊檔仍會保留。
+
 1. 下載或克隆本專案。
 2. 雙擊 **`install.bat`** 並選擇安裝目標：
    - `[1]` Antigravity（`~/.gemini/skills/` 與 `~/.gemini/workflows/`）
    - `[2]` OpenCode（`~/.config/opencode/skills/`）
    - `[3]` Codex（`~/.codex/skills/`）
-   - `[4]` 全部安裝（預設）
+   - `[4]` 全部安裝
 3. 安裝程式會自動註冊互動式排程任務 `PrivacyGuardOpenChrome`。
-4. 在 Antigravity 輸入 `/privacy-guard`，或雙擊 `launch.bat` 即可開啟 `http://127.0.0.1:18888/`。
+4. 在 Antigravity 輸入 `/privacy-guard`，或雙擊 `launch.bat` 開啟面板。
 
 ### 🛠️ 手動安裝
 - **Antigravity**：將 `skills/privacy-guard/*` 複製到 `%USERPROFILE%\.gemini\skills\privacy-guard\`（並將 `SKILL.md` 複製到 `%USERPROFILE%\.gemini\config\skills\privacy-guard\`），再將 `workflows/privacy-guard.md` 複製到 `%USERPROFILE%\.gemini\workflows\`。
@@ -99,6 +107,8 @@ Double-click **`uninstall.bat`** to remove the installed skill files, workflow, 
 <a id="简体中文"></a>
 ## 简体中文
 
+Privacy Guard 管理配置；提示和单个工具的权限规则不能隔离敏感文件的所有访问途径。
+
 **Agent Privacy Guard** 是一个零外部依赖（仅使用 Python 内置标准库与纯原生 HTML/CSS/JS）的本地可视化控制台，用于统一管理 **Antigravity**、**OpenCode** 与 **OpenAI Codex CLI** 的敏感文件夹屏蔽、关键字遮罩与 AI 工具执行权限。
 
 ### ✨ 功能特性
@@ -108,9 +118,9 @@ Double-click **`uninstall.bat`** to remove the installed skill files, workflow, 
   - 可分别为 **Antigravity**、**OpenCode**、**Codex** 开关同步并指定绑定的配置文件，或一键全部应用当前配置。
 - **跨工具配置同步与自动备份**：
   - **Antigravity**：同步写入 `~/.gemini/.geminiignore` 与 `~/.gemini/GEMINI.md`（完整保留用户原有自定义规则）。
-  - **OpenCode**：同步更新 `~/.config/opencode/opencode.json`（保留既有 `provider`、`plugin`、`mcp` 等字段）。
-  - **Codex**：同步写入 `~/.codex/AGENTS.md`（通过标记区块保留既有内容）与 `~/.codex/config.toml`（设置 `approval_policy`、`sandbox_mode` 与 `network_access`，写入前使用 `tomllib` 校验语法）。
-  - 每次保存前自动备份至 `~/.gemini/privacy-guard-backups/<timestamp>/`。
+  - **OpenCode**：合并 `~/.config/opencode/opencode.json` 的工具权限。发现 JSONC 或托管权限与手动修改冲突时会停止应用。搜索和终端的权限范围与文件读取不同。
+  - **Codex**：在 `~/.codex/AGENTS.md` 写入提示。禁止编辑或网络可收紧 `~/.codex/config.toml` 的沙箱配置，不能禁用终端或网页搜索；选择「允许」不会解除 Codex 已有的限制。
+  - 全新安装需自行启用同步。应用前会验证全部改动并列出文件；将修改的原文件与恢复清单会备份至 `~/.gemini/privacy-guard-backups/`。中途失败时，未被外部修改的文件会恢复。
 - **离线可用高质感界面**：
   - **三语即时切换**：English / 繁體中文 / 简体中文（支持自动检测并使用 `localStorage` 记住选择）。
   - **4 套主题**：Linear 质感黑、Notion 极简白、磨砂毛玻璃、终端风格。
@@ -118,18 +128,20 @@ Double-click **`uninstall.bat`** to remove the installed skill files, workflow, 
   - **关键字标签云**：横向流动 Badge 展示关键字与自动大小写变体数量。
 - **Windows 原生体验优化**：
   - 通过独立短命 Python 子进程调用 `tkinter` 原生文件夹选择窗口，避免 HTTP 线程阻塞。
-  - 通过 Windows 交互式计划任务 `PrivacyGuardOpenChrome` 启动无黑框后台服务器（固定端口 `http://127.0.0.1:18888/`）并将浏览器拉至最前景。
+  - Windows 交互式计划任务 `PrivacyGuardOpenChrome` 会在默认浏览器打开有会话验证的本地面板。
 - **安全演示模式（Demo Mode）**：运行 `python skills/privacy-guard/ui.py --demo` 即可使用演示数据预览界面，不会读取或改动真实配置文件。
 
 ### 🚀 一键安装（Windows）
+**需要 Python 3.11 或更高版本，并包含 tkinter。** 升级前请关闭 v1 面板。各工具共享 `%LOCALAPPDATA%\AgentPrivacyGuard` 下的配置和日志。如果没有共享配置，会沿用当前启动器目录的 v1 配置；其他技能目录的旧文件会保留。
+
 1. 下载或克隆本仓库。
 2. 双击 **`install.bat`** 并选择安装目标：
    - `[1]` Antigravity（`~/.gemini/skills/` 与 `~/.gemini/workflows/`）
    - `[2]` OpenCode（`~/.config/opencode/skills/`）
    - `[3]` Codex（`~/.codex/skills/`）
-   - `[4]` 全部安装（默认）
+   - `[4]` 全部安装
 3. 安装程序会自动注册交互式计划任务 `PrivacyGuardOpenChrome`。
-4. 在 Antigravity 中输入 `/privacy-guard`，或双击 `launch.bat` 即可打开 `http://127.0.0.1:18888/`。
+4. 在 Antigravity 中输入 `/privacy-guard`，或双击 `launch.bat` 打开面板。
 
 ### 🛠️ 手动安装
 - **Antigravity**：将 `skills/privacy-guard/*` 复制到 `%USERPROFILE%\.gemini\skills\privacy-guard\`（并将 `SKILL.md` 复制到 `%USERPROFILE%\.gemini\config\skills\privacy-guard\`），再将 `workflows/privacy-guard.md` 复制到 `%USERPROFILE%\.gemini\workflows\`。

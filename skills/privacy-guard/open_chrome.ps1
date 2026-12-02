@@ -1,74 +1,54 @@
-$port = 18888
-$url = "http://127.0.0.1:$port/"
+param(
+    [switch]$Check,
+    [switch]$Stop,
+    [switch]$Register,
+    [switch]$Unregister
+)
 
-function Test-LocalPort($p) {
-    try {
-        $c = New-Object System.Net.Sockets.TcpClient
-        $c.Connect("127.0.0.1", $p)
-        $c.Close()
-        return $true
-    } catch {
-        return $false
+$ErrorActionPreference = 'Stop'
+
+try {
+    if ($Unregister) {
+        $task = Get-ScheduledTask -TaskName 'PrivacyGuardOpenChrome' -TaskPath '\' -ErrorAction SilentlyContinue
+        if ($task) {
+            Unregister-ScheduledTask -InputObject $task -Confirm:$false
+        }
+        exit 0
     }
-}
-
-if (-not (Test-LocalPort $port)) {
-    $uiScript = Join-Path $PSScriptRoot "ui.py"
-    Start-Process -FilePath "pythonw.exe" -ArgumentList "`"$uiScript`"" -WindowStyle Hidden
-    for ($i = 0; $i -lt 20; $i++) {
-        Start-Sleep -Milliseconds 250
-        if (Test-LocalPort $port) { break }
+    if ($Register) {
+        $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+        $principal = New-ScheduledTaskPrincipal -UserId $identity -LogonType Interactive
+        $arguments = '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "{0}"' -f $PSCommandPath
+        $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $arguments
+        $settings = New-ScheduledTaskSettingsSet -MultipleInstances Parallel -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+        Register-ScheduledTask -TaskName 'PrivacyGuardOpenChrome' -TaskPath '\' -Action $action -Principal $principal -Settings $settings -Force | Out-Null
+        exit 0
     }
-}
-
-Start-Process $url
-Start-Sleep -Milliseconds 500
-
-$wshell = New-Object -ComObject WScript.Shell
-$null = $wshell.AppActivate('Privacy Guard')
-$null = $wshell.AppActivate('Chrome')
-
-Add-Type @"
-using System;
-using System.Runtime.InteropServices;
-public class Win32Focus {
-    [DllImport("user32.dll")]
-    public static extern bool SetForegroundWindow(IntPtr hWnd);
-    [DllImport("user32.dll")]
-    public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
-    [DllImport("user32.dll")]
-    public static extern bool IsIconic(IntPtr hWnd);
-    [DllImport("user32.dll")]
-    public static extern IntPtr GetForegroundWindow();
-    [DllImport("user32.dll")]
-    public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
-    [DllImport("kernel32.dll")]
-    public static extern uint GetCurrentThreadId();
-    [DllImport("user32.dll")]
-    public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
-}
-"@
-
-$chrome = Get-Process chrome -ErrorAction SilentlyContinue |
-    Where-Object { $_.MainWindowHandle -ne 0 } |
-    Select-Object -First 1
-
-if ($chrome) {
-    $hwnd = $chrome.MainWindowHandle
-    if ([Win32Focus]::IsIconic($hwnd)) {
-        [Win32Focus]::ShowWindow($hwnd, 9) | Out-Null
-    } else {
-        [Win32Focus]::ShowWindow($hwnd, 5) | Out-Null
+    if ($Stop -and $env:LOCALAPPDATA -and -not (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'AgentPrivacyGuard\session.json'))) {
+        exit 0
     }
-    $fg = [Win32Focus]::GetForegroundWindow()
-    $pidOut = 0
-    $fgThread = [Win32Focus]::GetWindowThreadProcessId($fg, [ref]$pidOut)
-    $curThread = [Win32Focus]::GetCurrentThreadId()
-    if ($fgThread -ne 0 -and $fgThread -ne $curThread) {
-        [Win32Focus]::AttachThreadInput($curThread, $fgThread, $true) | Out-Null
-        [Win32Focus]::SetForegroundWindow($hwnd) | Out-Null
-        [Win32Focus]::AttachThreadInput($curThread, $fgThread, $false) | Out-Null
-    } else {
-        [Win32Focus]::SetForegroundWindow($hwnd) | Out-Null
+
+    $scriptPath = Join-Path $PSScriptRoot 'ui.py'
+    $probe = 'import tkinter, tomllib; from tkinter import filedialog'
+    foreach ($candidate in @('python.exe', 'py.exe')) {
+        $command = Get-Command $candidate -CommandType Application -ErrorAction SilentlyContinue |
+            Where-Object { $_.Source -notlike '*\Microsoft\WindowsApps\*' } |
+            Select-Object -First 1
+        if (-not $command) { continue }
+        $pythonArgs = @()
+        if ($candidate -eq 'py.exe') { $pythonArgs = @('-3') }
+        & $command.Source @pythonArgs -c $probe
+        if ($LASTEXITCODE -ne 0) { continue }
+        if ($Check) { exit 0 }
+        if ($Stop) {
+            & $command.Source @pythonArgs $scriptPath --stop
+        } else {
+            & $command.Source @pythonArgs $scriptPath --open
+        }
+        exit $LASTEXITCODE
     }
+    throw 'Python 3.11 or newer with tkinter is required.'
+} catch {
+    [Console]::Error.WriteLine($_.Exception.Message)
+    exit 1
 }

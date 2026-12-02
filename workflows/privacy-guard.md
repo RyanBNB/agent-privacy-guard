@@ -4,25 +4,13 @@ description: 啟動 Privacy Guard 本機視覺化互動設定面板，管理屏�
 
 # Privacy Guard 設定面板
 
-當收到此指令時，請直接執行互動式排程任務 `PrivacyGuardOpenChrome`（由排程在實體互動桌面中負責啟動 `ui.py` 背景伺服器、開啟 `http://127.0.0.1:18888/` 並將 Chrome 拉到最前景），接著確認 `18888` 連接埠就緒並將網址印在對話框中作為備援：
+當收到此指令時，請執行 Windows 互動式排程任務 `PrivacyGuardOpenChrome`。啟動器會在預設瀏覽器開啟有工作階段驗證的面板：
 
 ```powershell
-$port = 18888
-$url = "http://127.0.0.1:$port/"
-function Test-LocalPort($p) {
-    try {
-        $c = New-Object System.Net.Sockets.TcpClient
-        $c.Connect("127.0.0.1", $p)
-        $c.Close()
-        return $true
-    } catch {
-        return $false
-    }
-}
 schtasks /run /tn "PrivacyGuardOpenChrome"
-for ($i = 0; $i -lt 15; $i++) {
-    Start-Sleep -Milliseconds 300
-    if (Test-LocalPort $port) { break }
+if ($LASTEXITCODE -ne 0) {
+    throw 'Could not start Privacy Guard. Open launch.bat in its installed skill directory.'
 }
-Write-Output $url
 ```
+
+不要將工作階段連結貼到對話中。若排程未安裝，請使用已安裝技能目錄內的 `launch.bat`。

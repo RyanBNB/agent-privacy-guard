@@ -8,16 +8,23 @@ http.server, tkinter.filedialog, json, pathlib, shutil, socket, subprocess, thre
 from __future__ import annotations
 
 import datetime
+import hashlib
+import hmac
 import json
 import os
 import re
-import shutil
+import secrets
 import socket
+import stat
 import subprocess
 import sys
+import tempfile
 import threading
+import time
 import tomllib
 import traceback
+import webbrowser
+from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -29,13 +36,18 @@ HOME = Path.home()
 BACKUP_ROOT = HOME / ".gemini" / "privacy-guard-backups"
 
 SKILL_DIR = Path(__file__).resolve().parent
-SERVER_LOG_PATH = SKILL_DIR / "server.log"
-LAST_URL_PATH = SKILL_DIR / "last_url.txt"
-PROFILES_PATH = SKILL_DIR / "profiles.json"
+STATE_DIR = Path(os.environ.get("LOCALAPPDATA") or HOME / ".local" / "state") / "AgentPrivacyGuard"
+SERVER_LOG_PATH = STATE_DIR / "server.log"
+PROFILES_PATH = STATE_DIR / "profiles.json"
+LEGACY_PROFILES_PATH = SKILL_DIR / "profiles.json"
+RUNTIME_PATH = STATE_DIR / "session.json"
 
 DEFAULT_PORT = 18888
 DEMO_MODE = "--demo" in sys.argv
 _BROWSE_LOCK = threading.Lock()
+_SAVE_LOCK = threading.Lock()
+API_HEADER = "X-Privacy-Guard-Token"
+MAX_SAVE_BYTES = 1024 * 1024
 
 
 def _get_default_tool_dirs() -> dict[str, Path]:
@@ -170,6 +182,8 @@ CODEX_START_MARKER = "<!-- PRIVACY_GUARD_START -->"
 CODEX_END_MARKER = "<!-- PRIVACY_GUARD_END -->"
 CODEX_TOML_START = "# --- Privacy Guard Managed Start ---"
 CODEX_TOML_END = "# --- Privacy Guard Managed End ---"
+IGNORE_START = "# --- Privacy Guard Managed Start ---"
+IGNORE_END = "# --- Privacy Guard Managed End ---"
 
 
 def _get_wildcard_perm(perm: dict[str, Any], key: str, default: str = "allow") -> str:
@@ -218,11 +232,16 @@ def _scan_existing_configs(paths: dict[str, Path] | None = None) -> dict[str, An
 
     # 1. .geminiignore
     if gemini_ignore_path.exists():
+        managed_section = False
         for raw_line in gemini_ignore_path.read_text(encoding="utf-8").splitlines():
             line = raw_line.strip()
-            if not line or line.startswith("#"):
+            if line == IGNORE_START:
+                managed_section = True
+            elif line == IGNORE_END:
+                managed_section = False
+            if not managed_section or not line or line.startswith("#"):
                 continue
-            kw = _extract_keyword_from_glob(line)
+            kw = _extract_keyword_from_glob(line.removeprefix("**/"))
             if kw:
                 add_keyword(kw)
             else:
@@ -253,6 +272,8 @@ def _scan_existing_configs(paths: dict[str, Path] | None = None) -> dict[str, An
             opencode_data = {}
 
     perm = opencode_data.get("permission", {}) if isinstance(opencode_data, dict) else {}
+    if not isinstance(perm, dict):
+        perm = {}
     for tool_key in ("read", "list", "glob", "edit", "write"):
         tool_rules = perm.get(tool_key, {})
         if isinstance(tool_rules, dict):
@@ -364,7 +385,7 @@ def _normalize_profiles_payload(data: dict[str, Any]) -> dict[str, Any]:
     bindings: dict[str, dict[str, Any]] = {}
     for tool in ("antigravity", "opencode", "codex"):
         tb = raw_bindings.get(tool) if isinstance(raw_bindings.get(tool), dict) else {}
-        enabled = bool(tb.get("enabled", True))
+        enabled = tb.get("enabled") is True
         pid = str(tb.get("profile_id") or active_id)
         if pid not in valid_ids:
             pid = active_id
@@ -432,9 +453,10 @@ def load_current_state() -> dict[str, Any]:
     default_dirs = _get_default_tool_dirs()
     default_dirs_str = {k: str(v) for k, v in default_dirs.items()}
 
-    if PROFILES_PATH.exists():
+    profile_source = PROFILES_PATH if PROFILES_PATH.exists() else LEGACY_PROFILES_PATH
+    if profile_source.exists():
         try:
-            raw_data = json.loads(PROFILES_PATH.read_text(encoding="utf-8"))
+            raw_data = json.loads(profile_source.read_bytes())
             if isinstance(raw_data, dict):
                 state = _normalize_profiles_payload(raw_data)
                 paths = _resolve_tool_paths(state["custom_dirs"])
@@ -477,9 +499,9 @@ def load_current_state() -> dict[str, Any]:
             }
         ],
         "bindings": {
-            "antigravity": {"enabled": True, "profile_id": "profile-1"},
-            "opencode": {"enabled": True, "profile_id": "profile-1"},
-            "codex": {"enabled": True, "profile_id": "profile-1"},
+            "antigravity": {"enabled": False, "profile_id": "profile-1"},
+            "opencode": {"enabled": False, "profile_id": "profile-1"},
+            "codex": {"enabled": False, "profile_id": "profile-1"},
         },
         "custom_dirs": {"antigravity": "", "opencode": "", "codex": ""},
     })
@@ -499,24 +521,87 @@ def load_current_state() -> dict[str, Any]:
 # 備份與寫入各工具設定 (Antigravity / OpenCode / Codex)
 # ---------------------------------------------------------------------------
 
-def backup_configs(paths: dict[str, Path] | None = None) -> str:
-    """將現有設定檔備份到 ~/.gemini/privacy-guard-backups/<timestamp>/。"""
-    if paths is None:
-        paths = _resolve_tool_paths()
-    ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-    dest_dir = BACKUP_ROOT / ts
-    dest_dir.mkdir(parents=True, exist_ok=True)
-    for src, rel in [
-        (PROFILES_PATH, "profiles.json"),
-        (paths["geminiignore"], ".geminiignore"),
-        (paths["gemini_md"], "GEMINI.md"),
-        (paths["opencode_json"], "opencode.json"),
-        (paths["codex_agents"], "codex_AGENTS.md"),
-        (paths["codex_config"], "codex_config.toml"),
-    ]:
-        if src.exists():
-            shutil.copy2(src, dest_dir / rel)
-    return str(dest_dir)
+def _read_bytes(path: Path) -> bytes | None:
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+
+
+def _json_bytes(value: Any) -> bytes:
+    return (json.dumps(value, indent=2, ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
+
+
+def _atomic_write(path: Path, content: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".privacy-guard-", delete=False) as handle:
+        staged_path = Path(handle.name)
+        try:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+            handle.close()
+            if path.exists():
+                os.chmod(staged_path, stat.S_IMODE(path.stat().st_mode))
+            os.replace(staged_path, path)
+        finally:
+            handle.close()
+            staged_path.unlink(missing_ok=True)
+
+
+def _apply_changes(changes: dict[Path, tuple[bytes | None, bytes]]) -> str:
+    BACKUP_ROOT.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S_")
+    backup = Path(tempfile.mkdtemp(prefix=stamp, dir=BACKUP_ROOT))
+    manifest = []
+    for idx, (path, (original, _)) in enumerate(changes.items(), start=1):
+        name = f"{idx}-{path.name}" if original is not None else None
+        if name is not None:
+            _atomic_write(backup / name, original)
+        manifest.append({"target": str(path), "original": name})
+    _atomic_write(backup / "manifest.json", _json_bytes(manifest))
+
+    applied: list[Path] = []
+    try:
+        for path, (original, updated) in changes.items():
+            if _read_bytes(path) != original:
+                raise ValueError(f"{path} changed on disk; preview and retry.")
+            _atomic_write(path, updated)
+            applied.append(path)
+    except Exception as exc:
+        conflicts = []
+        for path in reversed(applied):
+            original, updated = changes[path]
+            try:
+                if _read_bytes(path) != updated:
+                    raise ValueError("File changed after applying the plan")
+                if original is None:
+                    path.unlink()
+                else:
+                    _atomic_write(path, original)
+            except Exception:
+                conflicts.append(str(path))
+        if conflicts:
+            raise RuntimeError(f"{exc}; could not restore {', '.join(conflicts)}. Backup: {backup}") from exc
+        raise RuntimeError(f"{exc}; applied changes were reverted. Backup: {backup}") from exc
+    return str(backup)
+
+
+def _managed_block(text: str, start: str, end: str, rules: list[str]) -> str:
+    starts = list(re.finditer(r"(?m)^" + re.escape(start) + r"\r?$", text))
+    ends = list(re.finditer(r"(?m)^" + re.escape(end) + r"\r?$", text))
+    newline = "\r\n" if "\r\n" in text else "\n"
+    block = newline.join([start, *rules, end])
+    if starts or ends:
+        if len(starts) != 1 or len(ends) != 1 or ends[0].start() <= starts[0].end():
+            raise ValueError(f"Malformed managed section: {start}")
+        # The existing line ending after the closing marker belongs to the suffix.
+        stop = ends[0].end() - (1 if ends[0][0].endswith("\r") else 0)
+        return text[:starts[0].start()] + block + text[stop:]
+    if not rules:
+        return text
+    separator = newline if text and not text.endswith("\n") else ""
+    return text + separator + block + newline
 
 
 def _build_managed_rules_lines(profile: dict[str, Any]) -> list[str]:
@@ -555,238 +640,171 @@ def _build_managed_rules_lines(profile: dict[str, Any]) -> list[str]:
     return lines
 
 
-def _sync_antigravity(profile: dict[str, Any], paths: dict[str, Path] | None = None) -> None:
-    if paths is None:
-        paths = _resolve_tool_paths()
-    gemini_dir = paths["antigravity_dir"]
-    gemini_ignore_path = paths["geminiignore"]
-    gemini_md_path = paths["gemini_md"]
+def _antigravity_contents(profile: dict[str, Any], ignore: str, instructions: str) -> tuple[str, str]:
+    def escape_pattern(value: str) -> str:
+        return re.sub(r"([\\[\]#!])", r"\\\1", value)
 
-    gemini_dir.mkdir(parents=True, exist_ok=True)
-    folders: list[str] = profile["folders"]
-    keywords: list[str] = profile["keywords"]
-
-    ignore_lines: list[str] = []
-    for folder in folders:
-        ignore_lines.append(f"{folder}/**")
-    for kw in keywords:
-        for var in generate_case_variants(kw):
-            ignore_lines.append(f"**/*{var}*/**")
-    gemini_ignore_path.write_text(
-        "\n".join(ignore_lines) + ("\n" if ignore_lines else ""),
-        encoding="utf-8",
-    )
-
-    preserved_lines: list[str] = []
-    if gemini_md_path.exists():
-        for raw_line in gemini_md_path.read_text(encoding="utf-8").splitlines():
-            stripped = raw_line.strip()
-            if not stripped:
-                continue
-            if MANAGED_KEYWORD_RE.match(stripped) or MANAGED_FOLDER_RE.match(stripped):
-                continue
-            if stripped in MANAGED_FEATURE_LINES:
-                continue
-            preserved_lines.append(raw_line)
-
-    managed_lines = _build_managed_rules_lines(profile)
-    final_md_lines = managed_lines + preserved_lines
-    gemini_md_path.write_text(
-        "\n".join(final_md_lines) + ("\n" if final_md_lines else ""),
-        encoding="utf-8",
+    patterns = [f"{escape_pattern(folder.rstrip('/'))}/**" for folder in profile["folders"]]
+    for keyword in profile["keywords"]:
+        patterns.extend(f"**/*{escape_pattern(variant)}*" for variant in generate_case_variants(keyword))
+    return (
+        _managed_block(ignore, IGNORE_START, IGNORE_END, patterns),
+        _managed_block(instructions, CODEX_START_MARKER, CODEX_END_MARKER, _build_managed_rules_lines(profile)),
     )
 
 
-def _sync_opencode(profile: dict[str, Any], paths: dict[str, Path] | None = None) -> None:
-    if paths is None:
-        paths = _resolve_tool_paths()
-    opencode_json_path = paths["opencode_json"]
+def _opencode_contents(
+    profile: dict[str, Any], original: bytes | None, previous: dict[str, Any],
+) -> tuple[bytes | None, dict[str, Any]]:
+    data = json.loads(original.decode("utf-8-sig")) if original is not None else {"$schema": "https://opencode.ai/config.json"}
+    if not isinstance(data, dict):
+        raise ValueError("Expected a JSON object.")
+    if "permission" in data and "permissions" in data:
+        raise ValueError("Mixed legacy and native OpenCode permissions must be consolidated manually before syncing.")
+    field = "permission" if "permission" in data else "permissions"
+    if previous and previous.get("field") != field:
+        raise ValueError("OpenCode permission format changed since the last sync.")
+    base = data.get(field)
+    if previous:
+        if _json_bytes(base) != _json_bytes(previous["applied"]):
+            raise ValueError("OpenCode permissions changed since the last sync; review them before applying another profile.")
+        base = previous["base"]
 
-    folders: list[str] = profile["folders"]
-    keywords: list[str] = profile["keywords"]
-    perms: dict[str, str] = profile["permissions"]
-    bash_mode = perms["bash"]
-    write_edit_mode = perms["write_edit"]
-    web_fetch_mode = perms["web_fetch"]
-
-    opencode_json_path.parent.mkdir(parents=True, exist_ok=True)
-    if opencode_json_path.exists():
-        opencode_data = json.loads(opencode_json_path.read_text(encoding="utf-8"))
-        if not isinstance(opencode_data, dict):
-            opencode_data = {}
+    perms = profile["permissions"]
+    folders = [folder.rstrip("/") for folder in profile["folders"]]
+    variants = list(dict.fromkeys(
+        variant for keyword in profile["keywords"] for variant in generate_case_variants(keyword)
+    ))
+    if field == "permission":
+        if base is not None and not isinstance(base, (dict, str)):
+            raise ValueError("Unsupported legacy OpenCode permissions.")
+        rules = dict(base) if isinstance(base, dict) else ({"*": base} if base is not None else {})
+        paths = [f"{folder}/**" for folder in folders]
+        paths += [pattern for variant in variants for pattern in (f"*{variant}*", f"*{variant}*/**")]
+        modes = {
+            "read": ("allow", paths), "edit": (perms["write_edit"], paths),
+            "write": (perms["write_edit"], paths), "bash": (perms["bash"], []),
+            "webfetch": (perms["web_fetch"], []),
+        }
+        for tool, (mode, patterns) in modes.items():
+            if mode == "allow" and not patterns:
+                continue
+            existing = rules.get(tool)
+            if existing is not None and not isinstance(existing, (dict, str)):
+                raise ValueError(f"Unsupported legacy OpenCode permission for {tool}.")
+            merged = dict(existing) if isinstance(existing, dict) else ({"*": existing} if existing else {})
+            if mode == "deny":
+                merged.pop("*", None)
+                merged["*"] = "deny"
+            elif mode == "ask" and merged.get("*", "allow") != "deny" and rules.get("*") != "deny":
+                merged = {"*": "ask", **{key: value for key, value in merged.items() if key != "*"}}
+            for pattern in patterns:
+                merged.pop(pattern, None)
+                merged[pattern] = "deny"
+            if merged:
+                rules[tool] = merged
+        updated = rules if rules or base is not None else None
     else:
-        opencode_data = {"$schema": "https://opencode.ai/config.json"}
-
-    existing_perm = opencode_data.get("permission", {})
-    if not isinstance(existing_perm, dict):
-        existing_perm = {}
-
-    def build_path_tool_rules(default_action: str) -> dict[str, str]:
-        rules: dict[str, str] = {"*": default_action}
+        if base is not None and not isinstance(base, list):
+            raise ValueError("Expected an array of native OpenCode permissions.")
+        defaults: list[dict[str, str]] = []
+        restrictions: list[dict[str, str]] = []
+        for tool, mode in {
+            "shell": perms["bash"], "edit": perms["write_edit"], "webfetch": perms["web_fetch"],
+        }.items():
+            if mode == "ask":
+                defaults.append({"action": tool, "resource": "*", "effect": "ask"})
+            elif mode == "deny":
+                restrictions.append({"action": tool, "resource": "*", "effect": "deny"})
+        patterns = [pattern for folder in folders for pattern in (folder, f"{folder}/*")]
+        patterns += [f"*{variant}*" for variant in variants]
+        for tool in ("read", "edit"):
+            restrictions.extend({"action": tool, "resource": pattern, "effect": "deny"} for pattern in patterns)
         for folder in folders:
-            rules[f"{folder}/**"] = "deny"
-        for kw in keywords:
-            for var in generate_case_variants(kw):
-                rules[f"**/*{var}*/**"] = "deny"
-        return rules
+            restrictions.append({"action": "external_directory", "resource": f"{folder}/*", "effect": "deny"})
+        updated = defaults + (base or []) + restrictions
+        if not updated and base is None:
+            updated = None
 
-    def build_bash_rules(default_action: str) -> dict[str, str]:
-        rules: dict[str, str] = {"*": default_action}
-        for folder in folders:
-            win_folder = folder.replace("/", "\\")
-            rules[f"*{folder}*"] = "deny"
-            if win_folder != folder:
-                rules[f"*{win_folder}*"] = "deny"
-        for kw in keywords:
-            for var in generate_case_variants(kw):
-                rules[f"*{var}*"] = "deny"
-        return rules
-
-    new_perm = dict(existing_perm)
-    new_perm["read"] = build_path_tool_rules(_get_wildcard_perm(existing_perm, "read", "allow"))
-    new_perm["list"] = build_path_tool_rules(_get_wildcard_perm(existing_perm, "list", "allow"))
-    new_perm["glob"] = build_path_tool_rules(_get_wildcard_perm(existing_perm, "glob", "allow"))
-    new_perm["edit"] = build_path_tool_rules(write_edit_mode)
-    new_perm["write"] = build_path_tool_rules(write_edit_mode)
-    new_perm["bash"] = build_bash_rules(bash_mode)
-    new_perm["webfetch"] = {"*": web_fetch_mode}
-
-    opencode_data["permission"] = new_perm
-    opencode_json_path.write_text(
-        json.dumps(opencode_data, indent=2, ensure_ascii=False) + "\n",
-        encoding="utf-8",
-    )
+    if _json_bytes(updated) == _json_bytes(data.get(field)):
+        content = original
+    elif updated is None:
+        data.pop(field, None)
+        content = _json_bytes(data)
+    else:
+        data[field] = updated
+        content = _json_bytes(data)
+    metadata = {"field": field, "base": base, "applied": updated} if _json_bytes(base) != _json_bytes(updated) else {}
+    return content, metadata
 
 
-def _sync_codex(profile: dict[str, Any], paths: dict[str, Path] | None = None) -> None:
-    """同步寫入 AGENTS.md 與 config.toml（保留使用者既有內容）。"""
-    if paths is None:
-        paths = _resolve_tool_paths()
-    codex_dir = paths["codex_dir"]
-    codex_agents_path = paths["codex_agents"]
-    codex_config_path = paths["codex_config"]
-
-    codex_dir.mkdir(parents=True, exist_ok=True)
-    folders: list[str] = profile["folders"]
-    keywords: list[str] = profile["keywords"]
-    perms: dict[str, str] = profile["permissions"]
-    bash_mode = perms["bash"]
-    write_edit_mode = perms["write_edit"]
-    web_fetch_mode = perms["web_fetch"]
-
-    # 1. 更新 AGENTS.md（使用標記區塊保留使用者自訂內容）
-    existing_agents = ""
-    if codex_agents_path.exists():
-        existing_agents = codex_agents_path.read_text(encoding="utf-8")
-
-    cleaned_agents = re.sub(
-        re.escape(CODEX_START_MARKER) + r".*?" + re.escape(CODEX_END_MARKER) + r"\s*",
+def _codex_contents(profile: dict[str, Any], instructions: str, config: str) -> tuple[str, str]:
+    new_instructions = _managed_block(instructions, CODEX_START_MARKER, CODEX_END_MARKER, [
+        f"# Privacy Guard guidance (Profile: {profile['name']})",
         "",
-        existing_agents,
-        flags=re.DOTALL,
-    ).strip()
-
-    block_lines = [
-        CODEX_START_MARKER,
-        f"# Privacy Guard Rules (Profile: {profile['name']})",
+        "These instructions do not enforce file or tool access.",
         "",
         *_build_managed_rules_lines(profile),
-    ]
-    if folders or keywords:
-        block_lines.append("")
-        block_lines.append("## Blocked Patterns")
-        for folder in folders:
-            block_lines.append(f"- `{folder}/**`")
-        for kw in keywords:
-            vars_str = ", ".join(f"`*{v}*`" for v in generate_case_variants(kw))
-            block_lines.append(f"- Keyword `{kw}` ({vars_str})")
-    block_lines.append(CODEX_END_MARKER)
-
-    new_agents = "\n".join(block_lines)
-    if cleaned_agents:
-        new_agents = new_agents + "\n\n" + cleaned_agents + "\n"
-    else:
-        new_agents = new_agents + "\n"
-    codex_agents_path.write_text(new_agents, encoding="utf-8")
-
-    # 2. 更新 config.toml（保留其他 TOML 設定與註解）
-    if bash_mode == "allow":
-        approval_policy = "never"
-    elif bash_mode == "ask":
-        approval_policy = "on-request"
-    else:
-        approval_policy = "untrusted"
-
-    sandbox_mode = "read-only" if write_edit_mode == "deny" else "workspace-write"
-    network_access = "true" if web_fetch_mode == "allow" else "false"
-
-    existing_toml = ""
-    if codex_config_path.exists():
-        existing_toml = codex_config_path.read_text(encoding="utf-8")
-
-    # 移除舊的 Privacy Guard 受管區段
-    cleaned_toml = re.sub(
-        re.escape(CODEX_TOML_START) + r".*?" + re.escape(CODEX_TOML_END) + r"\s*",
-        "",
-        existing_toml,
-        flags=re.DOTALL,
-    )
-
-    # 移除既有的頂層 approval_policy / sandbox_mode，避免 TOML 重複鍵衝突
-    lines = cleaned_toml.splitlines()
-    filtered_lines: list[str] = []
-    in_table = False
-    in_sandbox_ws_table = False
-    for line in lines:
-        stripped = line.strip()
-        if stripped.startswith("[") and not stripped.startswith("[["):
-            in_table = True
-            in_sandbox_ws_table = stripped == "[sandbox_workspace_write]"
-            filtered_lines.append(line)
-            continue
-        if not in_table and re.match(r"^(approval_policy|sandbox_mode)\s*=", stripped):
-            continue
-        if in_sandbox_ws_table and re.match(r"^network_access\s*=", stripped):
-            continue
-        filtered_lines.append(line)
-
-    body_without_top = "\n".join(filtered_lines).strip()
-    top_block = "\n".join([
-        CODEX_TOML_START,
-        f'approval_policy = "{approval_policy}"',
-        f'sandbox_mode = "{sandbox_mode}"',
-        CODEX_TOML_END,
     ])
+    expected = tomllib.loads(config)
+    newline = "\r\n" if "\r\n" in config else "\n"
+    # This exact block was emitted by v1; untrusted is no longer a valid Codex approval policy.
+    old_block = re.escape(CODEX_TOML_START) + r'\r?\napproval_policy = "untrusted"\r?\n'
+    old_block += r'(sandbox_mode = "(?:read-only|workspace-write)")\r?\n' + re.escape(CODEX_TOML_END)
+    config, migrations = re.subn(r"(?m)^" + old_block + r"(?=\r?$)", r"\1", config)
+    if migrations:
+        expected.pop("approval_policy", None)
+    elif expected.get("approval_policy") == "untrusted":
+        raise ValueError('Codex no longer supports approval_policy = "untrusted"; update it manually.')
 
-    # 處理 [sandbox_workspace_write] network_access
-    if "[sandbox_workspace_write]" in body_without_top:
-        final_toml_body = re.sub(
-            r"(\[sandbox_workspace_write\][^\S\r\n]*\r?\n)",
-            rf"\1network_access = {network_access}\n",
-            body_without_top,
-            count=1,
-        )
-        final_toml = top_block + "\n\n" + final_toml_body + "\n"
-    else:
-        ws_block = f"\n[sandbox_workspace_write]\nnetwork_access = {network_access}\n"
-        if body_without_top:
-            final_toml = top_block + "\n\n" + body_without_top + "\n" + ws_block
+    perms = profile["permissions"]
+    if perms["write_edit"] == "deny" and expected.get("sandbox_mode") != "read-only":
+        if "sandbox_mode" not in expected:
+            config = f'sandbox_mode = "read-only"{newline}' + config
         else:
-            final_toml = top_block + "\n" + ws_block
+            config, count = re.subn(
+                r'(?m)^([ \t]*sandbox_mode[ \t]*=[ \t]*)(?:"[^"\r\n]*"|\'[^\'\r\n]*\')',
+                r'\1"read-only"', config, count=1,
+            )
+            if count != 1:
+                raise ValueError("Nonstandard Codex sandbox_mode assignment; update it manually.")
+        expected["sandbox_mode"] = "read-only"
 
-    # 寫入前以 Python 內建 tomllib 驗證 TOML 語法完全合法
-    tomllib.loads(final_toml)
-    codex_config_path.write_text(final_toml, encoding="utf-8")
+    if perms["web_fetch"] == "deny":
+        sandbox = expected.get("sandbox_mode")
+        if sandbox not in (None, "read-only", "workspace-write"):
+            raise ValueError("Select a sandboxed Codex mode before attempting to restrict sandbox network access.")
+        workspace = expected.get("sandbox_workspace_write", {})
+        if not isinstance(workspace, dict):
+            raise ValueError("Invalid Codex sandbox_workspace_write configuration.")
+        if workspace.get("network_access") is True:
+            table = r"(?m)^[ \t]*\[sandbox_workspace_write\][ \t]*(?:#[^\r\n]*)?\r?$"
+            match = re.search(table, config)
+            if not match:
+                raise ValueError("Nonstandard Codex network_access assignment; update it manually.")
+            next_table = re.search(r"(?m)^[ \t]*\[", config[match.end():])
+            stop = match.end() + next_table.start() if next_table else len(config)
+            changed, count = re.subn(
+                r"(?m)^([ \t]*network_access[ \t]*=[ \t]*)true\b", r"\1false", config[match.end():stop], count=1,
+            )
+            if count != 1:
+                raise ValueError("Nonstandard Codex network_access assignment; update it manually.")
+            config = config[:match.end()] + changed + config[stop:]
+            workspace["network_access"] = False
+
+    if tomllib.loads(config) != expected:
+        raise ValueError("Updating Codex settings would change unrelated values; please review config.toml.")
+    return new_instructions, config
 
 
-def save_state(payload: dict[str, Any]) -> dict[str, Any]:
-    """儲存 profiles.json 並依照各軟體綁定的設定檔寫入對應設定檔。"""
+def save_state(payload: dict[str, Any], *, preview: bool = False) -> dict[str, Any]:
+    """Build and validate every change before committing any files."""
     if DEMO_MODE:
         return {
             "ok": True,
             "demo": True,
-            "backup_dir": r"C:\Users\YourName\.gemini\privacy-guard-backups\demo",
-            "synced_tools": ["antigravity", "opencode", "codex"],
+            "revision": "demo",
+            "changed_files": [],
         }
 
     # 相容舊版單一 payload 格式
@@ -813,34 +831,93 @@ def save_state(payload: dict[str, Any]) -> dict[str, Any]:
         normalized = _normalize_profiles_payload(payload)
 
     paths = _resolve_tool_paths(normalized["custom_dirs"])
-    backup_dir = backup_configs(paths)
-
-    PROFILES_PATH.write_text(
-        json.dumps(normalized, indent=2, ensure_ascii=False) + "\n",
-        encoding="utf-8",
-    )
+    profiles_original = _read_bytes(PROFILES_PATH)
+    profile_baseline = profiles_original if profiles_original is not None else _read_bytes(LEGACY_PROFILES_PATH)
+    local = json.loads(profile_baseline) if profile_baseline is not None else {}
+    if not isinstance(local, dict):
+        raise ValueError("Existing profiles.json is not a JSON object; restore or move it before saving.")
+    managed = local.get("_opencode_managed", {})
+    if not isinstance(managed, dict):
+        raise ValueError("Existing OpenCode rule ownership data is invalid.")
 
     profile_map = {p["id"]: p for p in normalized["profiles"]}
     bindings = normalized["bindings"]
     synced_tools: list[str] = []
+    changes: dict[Path, tuple[bytes | None, bytes]] = {}
+
+    def stage(path: Path, original: bytes | None, content: bytes | None) -> None:
+        if content is not None and original != content:
+            resolved = path.resolve()
+            if resolved in changes:
+                raise ValueError(f"Multiple settings files refer to {resolved}.")
+            changes[resolved] = (original, content)
+
+    def plan_text(tool: str, keys: tuple[str, str], renderer: Any) -> None:
+        targets = [paths[key].resolve() for key in keys]
+        originals = [_read_bytes(path) for path in targets]
+        rendered = renderer(profile_map[bindings[tool]["profile_id"]], *[
+            (original or b"").decode("utf-8-sig") for original in originals
+        ])
+        for path, original, text in zip(targets, originals, rendered):
+            if original is not None or text:
+                encoding = "utf-8-sig" if original and original.startswith(b"\xef\xbb\xbf") else "utf-8"
+                stage(path, original, text.encode(encoding))
+
+    for tool, binding in bindings.items():
+        if not binding["enabled"]:
+            continue
+        profile = profile_map[binding["profile_id"]]
+        for value in [profile["name"], *profile["folders"], *profile["keywords"]]:
+            if len(value.splitlines()) != 1 or "\x00" in value:
+                raise ValueError("Profile names, folders and keywords must fit on one line.")
+        if any(re.search(r"[*?]", item) for item in [*profile["folders"], *profile["keywords"]]):
+            raise ValueError("Folders and keywords are literal; do not include * or ?.")
 
     if bindings["antigravity"]["enabled"]:
-        _sync_antigravity(profile_map[bindings["antigravity"]["profile_id"]], paths)
+        plan_text("antigravity", ("geminiignore", "gemini_md"), _antigravity_contents)
         synced_tools.append("antigravity")
 
     if bindings["opencode"]["enabled"]:
-        _sync_opencode(profile_map[bindings["opencode"]["profile_id"]], paths)
+        target = paths["opencode_json"].resolve()
+        if paths["opencode_json"].with_suffix(".jsonc").exists():
+            raise ValueError("OpenCode opencode.jsonc is present; no settings were changed. Disable this sync target or edit JSONC manually.")
+        original = _read_bytes(target)
+        key = os.path.normcase(str(target))
+        try:
+            content, ownership = _opencode_contents(
+                profile_map[bindings["opencode"]["profile_id"]], original, managed.get(key, {}),
+            )
+        except ValueError as exc:
+            raise ValueError(f"{target}: {exc}") from exc
+        if ownership:
+            managed[key] = ownership
+        else:
+            managed.pop(key, None)
+        stage(target, original, content)
         synced_tools.append("opencode")
 
     if bindings["codex"]["enabled"]:
-        _sync_codex(profile_map[bindings["codex"]["profile_id"]], paths)
+        plan_text("codex", ("codex_agents", "codex_config"), _codex_contents)
         synced_tools.append("codex")
 
-    return {
+    if managed:
+        normalized["_opencode_managed"] = managed
+    stage(PROFILES_PATH, profiles_original, _json_bytes(normalized))
+    revision = hashlib.sha256(_json_bytes([
+        [str(path), hashlib.sha256(old).hexdigest() if old is not None else None, hashlib.sha256(new).hexdigest()]
+        for path, (old, new) in changes.items()
+    ])).hexdigest()
+    result = {
         "ok": True,
-        "backup_dir": backup_dir,
+        "revision": revision,
+        "changed_files": [str(path) for path in changes],
         "synced_tools": synced_tools,
     }
+    if not preview:
+        if payload.get("revision") != revision:
+            raise ValueError("The preview is missing or the files changed. Preview again before applying.")
+        result["backup_dir"] = _apply_changes(changes) if changes else None
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -1817,7 +1894,7 @@ const I18N = {
     newProfilePrefix: "Profile",
     copySuffix: "Copy",
     cardATitle: "Section A: Blocked Folders & Keywords",
-    cardADesc: "Rules for the currently selected profile. Saving writes each tool's assigned profile to disk.",
+    cardADesc: "Antigravity uses ignore patterns and prompts; Codex paths are guidance only. OpenCode rules match specific tools, not all filesystem access.",
     subFoldersTitle: "📁 Blocked Folder Paths",
     btnPickFolder: "📂 Choose Folder",
     waitingBrowse: "⏳ Waiting for folder dialog...",
@@ -1833,13 +1910,13 @@ const I18N = {
     emptyKeywords: "No blocked keywords configured in this profile",
     variantTooltip: "Variants: ",
     cardBTitle: "Section B: AI Tool Permissions",
-    cardBDesc: "Configure default permissions for terminal commands, file writes, and network access in this profile.",
+    cardBDesc: "OpenCode applies tool rules; existing rules can determine exceptions. Antigravity writes guidance. Codex only tightens its sandbox where supported.",
     permBashName: "Terminal Commands (Bash / PowerShell)",
-    permBashDesc: "Control whether AI can run shell commands or background scripts",
+    permBashDesc: "OpenCode shell permission; guidance only in Antigravity and Codex.",
     permWriteName: "File Modifications (Write / Edit)",
-    permWriteDesc: "Control whether AI can create, edit, or overwrite local files",
+    permWriteDesc: "OpenCode edit permission. Codex Deny sets a read-only sandbox; Ask is guidance.",
     permWebName: "Network & Web Fetch (Web / Fetch)",
-    permWebDesc: "Control whether AI can fetch external URLs or make HTTP requests",
+    permWebDesc: "OpenCode webfetch permission. Codex Deny restricts sandbox networking, not web search.",
     allow: "Allow",
     ask: "Ask",
     deny: "Deny",
@@ -1854,8 +1931,11 @@ const I18N = {
     disabledText: "Disabled",
     btnSave: "💾 Save & Apply Settings",
     btnSaving: "⏳ Backing up & applying...",
+    previewConfirm: "The following files will change. Previously managed rules may be replaced. Apply this plan?",
+    noChanges: "No files need to change.",
     btnSaved: "✅ Saved & Server Stopped",
-    saveOkMsg: (dir, tools) => `✅ Settings backed up & synced (${tools})!<br>Backup: <code>${dir}</code><br>Server will stop safely in 1s. You may close this tab.`,
+    saveOkMsg: (dir, tools) => `✅ Settings backed up & synced (${tools})!\nBackup: ${dir}\nThe server will stop shortly. You may close this tab.`,
+    sessionExpired: "Open Privacy Guard from its launcher to start or reconnect to a session.",
     saveDemoMsg: "✅ Demo Mode: Changes simulated in memory (real config files were not touched).",
     saveErrPrefix: "❌ Save failed: ",
     browseErrPrefix: "Unable to open folder dialog: ",
@@ -1912,13 +1992,13 @@ const I18N = {
     emptyKeywords: "此設定檔尚未設定任何屏蔽關鍵字",
     variantTooltip: "變體：",
     cardBTitle: "區塊 B：AI 工具權限開關",
-    cardBDesc: "設定此設定檔在執行終端機指令、修改檔案或存取網路時的預設權限。",
+    cardBDesc: "OpenCode 套用工具權限，既有規則仍可能決定例外。Antigravity 的開關只寫入提示。Codex 只在支援的範圍收緊沙箱。",
     permBashName: "禁止執行終端機指令 (Bash / PowerShell)",
-    permBashDesc: "控制 AI 是否可以執行系統指令或背景腳本",
+    permBashDesc: "OpenCode 的終端機權限；Antigravity 和 Codex 只寫入提示。",
     permWriteName: "禁止修改或刪除檔案 (Write / Edit)",
-    permWriteDesc: "控制 AI 是否可以建立、編輯或覆寫本機檔案",
+    permWriteDesc: "OpenCode 的編輯權限。Codex 選「禁止」會設成唯讀沙箱；「詢問」只寫入提示。",
     permWebName: "禁止網路連線與網頁讀取 (Web / Fetch)",
-    permWebDesc: "控制 AI 是否可以抓取外部網頁或發送 HTTP 請求",
+    permWebDesc: "OpenCode 的 webfetch 權限。Codex 選「禁止」只限制沙箱網路，不控制網頁搜尋。",
     allow: "允許",
     ask: "詢問",
     deny: "禁止",
@@ -1933,8 +2013,11 @@ const I18N = {
     disabledText: "已停用",
     btnSave: "💾 儲存並套用設定",
     btnSaving: "⏳ 備份並套用設定中...",
+    previewConfirm: "下列檔案將變更，先前由本工具管理的規則可能被替換。要套用嗎？",
+    noChanges: "沒有需要變更的檔案。",
     btnSaved: "✅ 已儲存並關閉伺服器",
-    saveOkMsg: (dir, tools) => `✅ 設定已成功備份並同步套用（${tools}）！<br>備份位置：<code>${dir}</code><br>本機設定伺服器將在 1 秒後自動安全關閉，您現在可以關閉此分頁。`,
+    saveOkMsg: (dir, tools) => `✅ 設定已成功備份並同步套用（${tools}）！\n備份位置：${dir}\n本機伺服器即將關閉，您可以關閉此分頁。`,
+    sessionExpired: "請從 Privacy Guard 啟動器開啟面板，以開始或重新連線。",
     saveDemoMsg: "✅ 展示模式：已模擬套用成功（不會寫入真實設定檔）。",
     saveErrPrefix: "❌ 儲存失敗：",
     browseErrPrefix: "無法開啟資料夾選擇視窗：",
@@ -1991,13 +2074,13 @@ const I18N = {
     emptyKeywords: "此配置文件尚未设置任何屏蔽关键字",
     variantTooltip: "变体：",
     cardBTitle: "区块 B：AI 工具权限开关",
-    cardBDesc: "设置此配置文件在执行终端命令、修改文件或访问网络时的默认权限。",
+    cardBDesc: "OpenCode 应用工具权限，已有规则仍可能决定例外。Antigravity 的开关只写入提示。Codex 只在支持的范围内收紧沙箱。",
     permBashName: "禁止执行终端命令 (Bash / PowerShell)",
-    permBashDesc: "控制 AI 是否可以执行系统命令或后台脚本",
+    permBashDesc: "OpenCode 的终端权限；Antigravity 和 Codex 只写入提示。",
     permWriteName: "禁止修改或删除文件 (Write / Edit)",
-    permWriteDesc: "控制 AI 是否可以创建、编辑或覆盖本地文件",
+    permWriteDesc: "OpenCode 的编辑权限。Codex 选择「禁止」会设为只读沙箱；「询问」只写入提示。",
     permWebName: "禁止网络连接与网页读取 (Web / Fetch)",
-    permWebDesc: "控制 AI 是否可以抓取外部网页或发送 HTTP 请求",
+    permWebDesc: "OpenCode 的 webfetch 权限。Codex 选择「禁止」只限制沙箱网络，不控制网页搜索。",
     allow: "允许",
     ask: "询问",
     deny: "禁止",
@@ -2012,8 +2095,11 @@ const I18N = {
     disabledText: "已停用",
     btnSave: "💾 保存并应用设置",
     btnSaving: "⏳ 备份并应用设置中...",
+    previewConfirm: "以下文件将变更，先前由本工具管理的规则可能被替换。要应用吗？",
+    noChanges: "没有需要变更的文件。",
     btnSaved: "✅ 已保存并关闭服务器",
-    saveOkMsg: (dir, tools) => `✅ 设置已成功备份并同步应用（${tools}）！<br>备份位置：<code>${dir}</code><br>本地配置服务器将在 1 秒后自动安全关闭，您现在可以关闭此标签页。`,
+    saveOkMsg: (dir, tools) => `✅ 设置已成功备份并同步应用（${tools}）！\n备份位置：${dir}\n本地服务器即将关闭，您可以关闭此标签页。`,
+    sessionExpired: "请从 Privacy Guard 启动器打开面板，以开始或重新连接。",
     saveDemoMsg: "✅ 演示模式：已模拟应用成功（不会写入真实配置文件）。",
     saveErrPrefix: "❌ 保存失败：",
     browseErrPrefix: "无法打开文件夹选择窗口：",
@@ -2481,7 +2567,7 @@ async function browseCustomDir(tool) {
   const btn = document.getElementById("btnBrowseDir-" + tool);
   btn.disabled = true;
   try {
-    const res = await fetch("/api/browse", { method: "POST" });
+    const res = await apiFetch("/api/browse", { method: "POST" });
     const data = await res.json();
     if (data.path) {
       setCustomDir(tool, data.path);
@@ -2573,7 +2659,7 @@ async function pickFolder() {
   btn.disabled = true;
   btn.textContent = tr.waitingBrowse;
   try {
-    const res = await fetch("/api/browse", { method: "POST" });
+    const res = await apiFetch("/api/browse", { method: "POST" });
     const data = await res.json();
     if (data.path) {
       addFolderPath(data.path);
@@ -2598,10 +2684,24 @@ async function saveAndExit() {
       bindings: appState.bindings,
       custom_dirs: appState.custom_dirs
     };
-    const res = await fetch("/api/save", {
+    const request = {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload)
+    };
+    const preview = await apiFetch("/api/preview", request);
+    const plan = await preview.json();
+    if (!preview.ok || !plan.ok) {
+      throw new Error(plan.error || "Preview failed");
+    }
+    if (!plan.demo && plan.changed_files.length && !confirm(`${tr.previewConfirm}\n\n${plan.changed_files.join("\n")}`)) {
+      btn.disabled = false;
+      btn.textContent = tr.btnSave;
+      return;
+    }
+    const res = await apiFetch("/api/save", {
+      ...request,
+      body: JSON.stringify({ ...payload, revision: plan.revision })
     });
     const data = await res.json();
     if (!res.ok || !data.ok) {
@@ -2614,7 +2714,7 @@ async function saveAndExit() {
       return;
     }
     const toolsText = (data.synced_tools || []).join(", ") || "-";
-    showToast(tr.saveOkMsg(escapeHtml(data.backup_dir), escapeHtml(toolsText)), true);
+    showToast(data.backup_dir ? tr.saveOkMsg(data.backup_dir, toolsText) : tr.noChanges, true);
     btn.textContent = tr.btnSaved;
   } catch (e) {
     showToast(tr.saveErrPrefix + e.message, false);
@@ -2706,20 +2806,46 @@ function handleImportFile(event) {
 
 async function shutdownOnly() {
   try {
-    await fetch("/api/shutdown", { method: "POST" });
-  } catch (_) {}
-  showToast(t().shutdownMsg, true);
+    const res = await apiFetch("/api/shutdown", { method: "POST" });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    showToast(t().shutdownMsg, true);
+  } catch (e) {
+    showToast(t().loadErrPrefix + e.message, false);
+  }
 }
 
-function showToast(html, isOk) {
+function showToast(message, isOk) {
   const el = document.getElementById("toast");
   el.className = "toast " + (isOk ? "ok" : "err");
-  el.innerHTML = html;
+  el.style.whiteSpace = "pre-line";
+  el.textContent = message;
+}
+
+const sessionKey = "privacy-guard-session";
+const initialToken = window.location.hash.slice(1);
+if (initialToken) {
+  sessionStorage.setItem(sessionKey, initialToken);
+  history.replaceState(null, "", window.location.pathname);
+}
+
+async function apiFetch(path, options = {}) {
+  const res = await fetch(path, {
+    ...options,
+    headers: {
+      ...options.headers,
+      "X-Privacy-Guard-Token": sessionStorage.getItem(sessionKey) || ""
+    }
+  });
+  if (res.status === 403) {
+    throw new Error(t().sessionExpired);
+  }
+  return res;
 }
 
 async function init() {
   try {
-    const res = await fetch("/api/state");
+    const res = await apiFetch("/api/state");
+    if (!res.ok) throw new Error("HTTP " + res.status);
     const data = await res.json();
     appState.demo = !!data.demo;
     appState.active_profile_id = data.active_profile_id || "profile-1";
@@ -2753,6 +2879,7 @@ def write_log(message: str) -> None:
     ts = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     line = f"[{ts}] {message}\n"
     try:
+        SERVER_LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
         with SERVER_LOG_PATH.open("a", encoding="utf-8") as fp:
             fp.write(line)
     except Exception:
@@ -2796,13 +2923,44 @@ def browse_folder_dialog() -> str:
             return ""
 
 
-def is_port_listening(port: int) -> bool:
-    """檢查本機指定連接埠是否已有伺服器在監聽。"""
+def _session_proof(token: str, challenge: str) -> str:
+    return hmac.digest(token.encode("ascii"), challenge.encode("ascii"), "sha256").hex()
+
+
+def _existing_session(*, stop: bool = False) -> str | None:
+    """Verify a running instance before opening its UI or sending it a capability."""
+    if not RUNTIME_PATH.is_file():
+        return None
     try:
-        with socket.create_connection(("127.0.0.1", port), timeout=0.5):
-            return True
-    except OSError:
-        return False
+        token = json.loads(RUNTIME_PATH.read_bytes())["token"]
+        if not re.fullmatch(r"[A-Za-z0-9_-]{43}", token):
+            return None
+        challenge = secrets.token_hex(16)
+        conn = HTTPConnection("127.0.0.1", DEFAULT_PORT, timeout=2)
+        try:
+            conn.request("GET", f"/health/{challenge}")
+            response = conn.getresponse()
+            proof = response.read(128)
+            if response.status != 200 or not hmac.compare_digest(proof, _session_proof(token, challenge).encode("ascii")):
+                return None
+            if stop:
+                if conn.sock is None:
+                    return None
+                conn.request("POST", "/api/shutdown", headers={API_HEADER: token})
+                response = conn.getresponse()
+                if response.status != 200:
+                    return None
+                response.read()
+                for _ in range(30):
+                    if not RUNTIME_PATH.exists():
+                        return token
+                    time.sleep(0.1)
+                return None
+            return token
+        finally:
+            conn.close()
+    except Exception:
+        return None
 
 
 def _parse_port_arg() -> int:
@@ -2820,26 +2978,49 @@ def _parse_port_arg() -> int:
     return 0 if DEMO_MODE else DEFAULT_PORT
 
 
-def run_server() -> int:
-    """啟動 ThreadingHTTPServer（正常模式固定綁定 18888；若已在執行則直接沿用）。"""
-    target_port = _parse_port_arg()
-    if target_port > 0 and is_port_listening(target_port):
-        url = f"http://127.0.0.1:{target_port}/"
-        if not DEMO_MODE:
-            LAST_URL_PATH.write_text(url, encoding="utf-8")
-            write_log(f"連接埠 {target_port} 已有伺服器在執行，直接沿用 {url}")
-        print(f"[Privacy Guard] 本機設定面板已在執行：{url}", flush=True)
-        return 0
+class LoopbackServer(ThreadingHTTPServer):
+    def server_bind(self) -> None:
+        if sys.platform == "win32":
+            self.allow_reuse_address = False
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
 
-    server_ref: list[ThreadingHTTPServer] = []
+
+def run_server() -> int:
+    """Start the loopback UI and create a capability for this session."""
+    target_port = _parse_port_arg()
+    has_discovery = not DEMO_MODE and target_port == DEFAULT_PORT
+    token = secrets.token_urlsafe(32)
+    server = None
+    origin = ""
+    host = ""
+    closing = threading.Event()
 
     class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        timeout = 10
+
         def log_message(self, format: str, *args: Any) -> None:
             pass
+
+        def _authorized(self) -> bool:
+            provided = self.headers.get_all(API_HEADER, [])
+            origins = self.headers.get_all("Origin", [])
+            if (
+                self.headers.get_all("Host", []) != [host]
+                or (origins and origins != [origin])
+                or len(provided) != 1
+                or not hmac.compare_digest(provided[0].encode("utf-8"), token.encode("ascii"))
+            ):
+                self._send_json(403, {"error": "Open Privacy Guard from its launcher."})
+                return False
+            return True
 
         def _send_json(self, code: int, data: Any) -> None:
             body = json.dumps(data, ensure_ascii=False).encode("utf-8")
             self.send_response(code)
+            self.close_connection = True
+            self.send_header("Connection", "close")
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
@@ -2847,16 +3028,35 @@ def run_server() -> int:
             self.wfile.write(body)
 
         def do_GET(self) -> None:
+            if self.headers.get_all("Host", []) != [host]:
+                self.send_error(403)
+                return
+            challenge = re.fullmatch(r"/health/([a-f0-9]{32})", self.path)
+            if challenge and has_discovery:
+                proof = _session_proof(token, challenge[1]).encode("ascii")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain")
+                self.send_header("Content-Length", str(len(proof)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(proof)
+                return
             if self.path in ("/", "/index.html"):
                 body = HTML_PAGE.encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Referrer-Policy", "no-referrer")
+                self.send_header("X-Frame-Options", "DENY")
                 self.end_headers()
                 self.wfile.write(body)
             elif self.path == "/api/state":
+                if not self._authorized():
+                    return
                 try:
-                    self._send_json(200, load_current_state())
+                    with _SAVE_LOCK:
+                        self._send_json(200, load_current_state())
                 except Exception as exc:
                     write_log("讀取 /api/state 失敗：\n" + traceback.format_exc())
                     self._send_json(500, {"error": str(exc)})
@@ -2864,99 +3064,104 @@ def run_server() -> int:
                 self.send_error(404)
 
         def do_POST(self) -> None:
+            if not self._authorized():
+                return
             if self.path in ("/api/browse", "/api/pick-folder"):
                 selected = "C:/Users/YourName/Private" if DEMO_MODE else browse_folder_dialog()
                 self._send_json(200, {"path": selected})
-            elif self.path == "/api/save":
+            elif self.path in ("/api/preview", "/api/save"):
+                if (
+                    len(self.headers.get_all("Content-Type", [])) != 1
+                    or self.headers.get_content_type() != "application/json"
+                    or self.headers.get("Transfer-Encoding")
+                ):
+                    self._send_json(415, {"error": "Expected an application/json request."})
+                    return
+                lengths = self.headers.get_all("Content-Length", [])
+                if len(lengths) != 1 or not re.fullmatch(r"[0-9]{1,7}", lengths[0]):
+                    self._send_json(400, {"error": "Invalid request length."})
+                    return
+                length = int(lengths[0])
+                if length > MAX_SAVE_BYTES:
+                    self._send_json(413, {"error": "Request is too large."})
+                    return
                 try:
-                    length = int(self.headers.get("Content-Length", "0"))
                     raw = self.rfile.read(length)
                     payload = json.loads(raw.decode("utf-8"))
-                    result = save_state(payload)
+                    if not isinstance(payload, dict):
+                        raise ValueError("Expected a JSON object.")
+                    preview = self.path == "/api/preview"
+                    with _SAVE_LOCK:
+                        if closing.is_set():
+                            raise ValueError("The panel is shutting down.")
+                        result = save_state(payload, preview=preview)
+                        if not DEMO_MODE and not preview:
+                            closing.set()
+                            threading.Timer(0.8, self.server.shutdown).start()
                     self._send_json(200, result)
-                    if not DEMO_MODE:
-                        write_log("設定已儲存並套用，準備關閉伺服器。")
-                        if server_ref:
-                            threading.Timer(0.8, server_ref[0].shutdown).start()
                 except Exception as exc:
                     write_log("儲存 /api/save 失敗：\n" + traceback.format_exc())
                     self._send_json(400, {"ok": False, "error": str(exc)})
             elif self.path == "/api/shutdown":
+                with _SAVE_LOCK:
+                    closing.set()
+                    threading.Timer(0.3, self.server.shutdown).start()
                 self._send_json(200, {"ok": True})
                 write_log("使用者手動關閉面板，準備關閉伺服器。")
-                if server_ref:
-                    threading.Timer(0.3, server_ref[0].shutdown).start()
             else:
                 self.send_error(404)
 
     try:
-        server = ThreadingHTTPServer(("127.0.0.1", target_port), Handler)
-        server_ref.append(server)
-        actual_port = server.server_address[1]
-        url = f"http://127.0.0.1:{actual_port}/"
-        if not DEMO_MODE:
-            LAST_URL_PATH.write_text(url, encoding="utf-8")
-            write_log(f"伺服器已啟動於 {url} (PID={os.getpid()})")
-        print(f"[Privacy Guard] 本機設定面板已啟動：{url}", flush=True)
-
+        server = LoopbackServer(("127.0.0.1", target_port), Handler)
+    except OSError as exc:
+        existing = _existing_session() if has_discovery else None
+        if existing:
+            _open_session(DEFAULT_PORT, existing)
+            return 0
+        write_log(f"Cannot listen on 127.0.0.1:{target_port}: {exc}")
+        print(f"[Privacy Guard] Cannot listen on 127.0.0.1:{target_port}: {exc}", file=sys.stderr)
+        return 1
+    try:
+        host = f"127.0.0.1:{server.server_address[1]}"
+        origin = f"http://{host}"
+        if has_discovery:
+            _atomic_write(RUNTIME_PATH, json.dumps({"token": token}).encode("utf-8"))
+        write_log(f"伺服器已啟動於 {origin}/ (PID={os.getpid()})")
+        _open_session(server.server_address[1], token)
         server.serve_forever()
     except KeyboardInterrupt:
         write_log("收到 KeyboardInterrupt，結束伺服器。")
     except Exception:
         write_log("伺服器執行發生未預期錯誤：\n" + traceback.format_exc())
+        traceback.print_exc()
         return 1
     finally:
-        if server_ref:
+        if has_discovery:
             try:
-                server_ref[0].server_close()
-            except Exception:
+                if json.loads(RUNTIME_PATH.read_bytes()).get("token") == token:
+                    RUNTIME_PATH.unlink()
+            except (OSError, ValueError):
                 pass
-        if not DEMO_MODE:
-            write_log("本機伺服器已安全關閉。")
+        server.server_close()
+        write_log("本機伺服器已安全關閉。")
     return 0
 
 
-def spawn_detached() -> int:
-    """以 CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS 與 close_fds=True 在背景獨立啟動。"""
-    import time
-
-    LAST_URL_PATH.unlink(missing_ok=True)
-    creationflags = 0
-    if os.name == "nt":
-        creationflags = (
-            getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
-            | getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
-        )
-
-    log_fp = SERVER_LOG_PATH.open("a", encoding="utf-8")
-    try:
-        proc = subprocess.Popen(
-            [sys.executable, str(Path(__file__).resolve()), "--serve"],
-            stdin=subprocess.DEVNULL,
-            stdout=log_fp,
-            stderr=log_fp,
-            creationflags=creationflags,
-            close_fds=True,
-        )
-    finally:
-        log_fp.close()
-
-    for _ in range(30):
-        if LAST_URL_PATH.exists():
-            url = LAST_URL_PATH.read_text(encoding="utf-8").strip()
-            if url:
-                print(f"PID={proc.pid}", flush=True)
-                print(f"URL={url}", flush=True)
-                return 0
-        time.sleep(0.2)
-
-    print("啟動逾時，請查看 server.log", file=sys.stderr, flush=True)
-    return 1
+def _open_session(port: int, token: str) -> None:
+    url = f"http://127.0.0.1:{port}/#{token}"
+    if "--open" not in sys.argv:
+        print(f"[Privacy Guard] {url}", flush=True)
+        return
+    if not webbrowser.open(url):
+        print(f"[Privacy Guard] Could not open the browser. Open {url} manually.", flush=True)
 
 
 def main() -> int:
-    if "--detach" in sys.argv:
-        return spawn_detached()
+    if "--stop" in sys.argv:
+        if _existing_session(stop=True) or not RUNTIME_PATH.exists():
+            return 0
+        print("[Privacy Guard] No verified running instance could be stopped.", file=sys.stderr)
+        return 1
     return run_server()
 
 

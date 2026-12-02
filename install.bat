@@ -1,114 +1,74 @@
 @echo off
-setlocal EnableExtensions EnableDelayedExpansion
+setlocal EnableExtensions DisableDelayedExpansion
 
-echo ========================================================
-echo   Agent Privacy Guard - Windows Installer
-echo ========================================================
-echo.
-echo Please choose installation target(s):
-echo   [1] Antigravity (~/.gemini/skills + workflows)
-echo   [2] OpenCode    (~/.config/opencode/skills)
-echo   [3] Codex       (~/.codex/skills)
-echo   [4] All of the above (Antigravity + OpenCode + Codex) [Default]
-echo.
-
-set "CHOICE="
-if /i "%~1"=="--all" set "CHOICE=4"
-if /i "%~1"=="/all" set "CHOICE=4"
-if not defined CHOICE set /p "CHOICE=Enter choice [1-4, default 4]: "
-if "%CHOICE%"=="" set "CHOICE=4"
-
-set "REPO_DIR=%~dp0"
-set "SRC_SKILL=%REPO_DIR%skills\privacy-guard"
-set "SRC_WF=%REPO_DIR%workflows\privacy-guard.md"
-
-if not exist "%SRC_SKILL%\ui.py" (
-    echo [ERROR] Cannot find "%SRC_SKILL%\ui.py". Run install.bat from the repo root.
-    pause
-    exit /b 1
-)
-
-set "INSTALL_AGY=0"
-set "INSTALL_OC=0"
-set "INSTALL_CODEX=0"
-
-if "%CHOICE%"=="1" set "INSTALL_AGY=1"
-if "%CHOICE%"=="2" set "INSTALL_OC=1"
-if "%CHOICE%"=="3" set "INSTALL_CODEX=1"
-if "%CHOICE%"=="4" (
-    set "INSTALL_AGY=1"
-    set "INSTALL_OC=1"
-    set "INSTALL_CODEX=1"
-)
-
-if "%INSTALL_AGY%%INSTALL_OC%%INSTALL_CODEX%"=="000" (
-    echo [ERROR] Invalid selection: %CHOICE%
-    pause
-    exit /b 1
-)
-
+set "SRC_SKILL=%~dp0skills\privacy-guard"
+set "SRC_WF=%~dp0workflows\privacy-guard.md"
+set "CHOICE_NUM="
 set "TASK_SCRIPT="
+if /i "%~1"=="--all" set "CHOICE_NUM=4"
+if /i "%~1"=="/all" set "CHOICE_NUM=4"
+if not defined CHOICE_NUM (
+    echo Agent Privacy Guard - Windows Installer
+    echo [1] Antigravity   [2] OpenCode   [3] Codex   [4] All
+    choice /c 1234 /n /m "Select installation target: "
+    if errorlevel 5 goto failed
+    if errorlevel 4 set "CHOICE_NUM=4"
+    if not errorlevel 4 if errorlevel 3 set "CHOICE_NUM=3"
+    if not errorlevel 3 if errorlevel 2 set "CHOICE_NUM=2"
+    if not errorlevel 2 if errorlevel 1 set "CHOICE_NUM=1"
+)
+if not defined CHOICE_NUM goto failed
 
-if "%INSTALL_AGY%"=="1" (
-    echo.
-    echo [1/3] Installing for Antigravity...
-    set "AGY_SKILL_1=%USERPROFILE%\.gemini\skills\privacy-guard"
-    set "AGY_SKILL_2=%USERPROFILE%\.gemini\config\skills\privacy-guard"
-    set "AGY_WF_DIR=%USERPROFILE%\.gemini\workflows"
-    if not exist "!AGY_SKILL_1!" mkdir "!AGY_SKILL_1!"
-    if not exist "!AGY_SKILL_2!" mkdir "!AGY_SKILL_2!"
-    if not exist "!AGY_WF_DIR!" mkdir "!AGY_WF_DIR!"
-    copy /y "%SRC_SKILL%\ui.py" "!AGY_SKILL_1!\ui.py" >nul
-    copy /y "%SRC_SKILL%\launch.bat" "!AGY_SKILL_1!\launch.bat" >nul
-    copy /y "%SRC_SKILL%\open_chrome.ps1" "!AGY_SKILL_1!\open_chrome.ps1" >nul
-    copy /y "%SRC_SKILL%\SKILL.md" "!AGY_SKILL_1!\SKILL.md" >nul
-    copy /y "%SRC_SKILL%\SKILL.md" "!AGY_SKILL_2!\SKILL.md" >nul
-    copy /y "%SRC_WF%" "!AGY_WF_DIR!\privacy-guard.md" >nul
-    set "TASK_SCRIPT=!AGY_SKILL_1!\open_chrome.ps1"
-    echo       Installed to "!AGY_SKILL_1!" and "!AGY_WF_DIR!"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%SRC_SKILL%\open_chrome.ps1" -Check
+if errorlevel 1 goto failed
+
+if "%CHOICE_NUM%"=="1" call :install_antigravity
+if errorlevel 1 goto failed
+if "%CHOICE_NUM%"=="2" call :install_skill "%USERPROFILE%\.config\opencode\skills\privacy-guard"
+if errorlevel 1 goto failed
+if "%CHOICE_NUM%"=="3" call :install_skill "%USERPROFILE%\.codex\skills\privacy-guard"
+if errorlevel 1 goto failed
+if "%CHOICE_NUM%"=="4" (
+    call :install_antigravity
+    if errorlevel 1 goto failed
+    call :install_skill "%USERPROFILE%\.config\opencode\skills\privacy-guard"
+    if errorlevel 1 goto failed
+    call :install_skill "%USERPROFILE%\.codex\skills\privacy-guard"
+    if errorlevel 1 goto failed
 )
 
-if "%INSTALL_OC%"=="1" (
-    echo.
-    echo [2/3] Installing for OpenCode...
-    set "OC_SKILL=%USERPROFILE%\.config\opencode\skills\privacy-guard"
-    if not exist "!OC_SKILL!" mkdir "!OC_SKILL!"
-    copy /y "%SRC_SKILL%\ui.py" "!OC_SKILL!\ui.py" >nul
-    copy /y "%SRC_SKILL%\launch.bat" "!OC_SKILL!\launch.bat" >nul
-    copy /y "%SRC_SKILL%\open_chrome.ps1" "!OC_SKILL!\open_chrome.ps1" >nul
-    copy /y "%SRC_SKILL%\SKILL.md" "!OC_SKILL!\SKILL.md" >nul
-    if not defined TASK_SCRIPT set "TASK_SCRIPT=!OC_SKILL!\open_chrome.ps1"
-    echo       Installed to "!OC_SKILL!"
-)
-
-if "%INSTALL_CODEX%"=="1" (
-    echo.
-    echo [3/3] Installing for Codex...
-    set "CODEX_SKILL=%USERPROFILE%\.codex\skills\privacy-guard"
-    if not exist "!CODEX_SKILL!" mkdir "!CODEX_SKILL!"
-    copy /y "%SRC_SKILL%\ui.py" "!CODEX_SKILL!\ui.py" >nul
-    copy /y "%SRC_SKILL%\launch.bat" "!CODEX_SKILL!\launch.bat" >nul
-    copy /y "%SRC_SKILL%\open_chrome.ps1" "!CODEX_SKILL!\open_chrome.ps1" >nul
-    copy /y "%SRC_SKILL%\SKILL.md" "!CODEX_SKILL!\SKILL.md" >nul
-    if not defined TASK_SCRIPT set "TASK_SCRIPT=!CODEX_SKILL!\open_chrome.ps1"
-    echo       Installed to "!CODEX_SKILL!"
-)
-
-echo.
-echo Registering interactive Windows Scheduled Task (PrivacyGuardOpenChrome)...
-schtasks /create /tn "PrivacyGuardOpenChrome" /tr "powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File \"%TASK_SCRIPT%\"" /sc ONCE /st 00:00 /sd 12/31/2099 /it /f >nul 2>&1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%TASK_SCRIPT%" -Register
 if errorlevel 1 (
-    echo [WARN] Scheduled task registration failed. You can still launch the UI directly via launch.bat.
+    echo [WARN] Scheduled task registration failed. Use launch.bat in an installed skill directory.
 ) else (
-    echo [OK] Scheduled task "PrivacyGuardOpenChrome" registered successfully.
+    echo [OK] Scheduled task PrivacyGuardOpenChrome registered.
 )
-
-echo.
-echo ========================================================
-echo   Installation Complete!
-echo   - In Antigravity: type /privacy-guard
-echo   - Or double-click launch.bat to open http://127.0.0.1:18888/
-echo ========================================================
-echo.
+echo [OK] Skill files installed. Double-click launch.bat to open the panel.
 if /i not "%~1"=="--all" if /i not "%~1"=="/all" pause
-endlocal
+exit /b 0
+
+:install_antigravity
+call :install_skill "%USERPROFILE%\.gemini\skills\privacy-guard"
+if errorlevel 1 exit /b 1
+set "AGY_CONFIG=%USERPROFILE%\.gemini\config\skills\privacy-guard"
+set "AGY_WF_DIR=%USERPROFILE%\.gemini\workflows"
+if not exist "%AGY_CONFIG%\." mkdir "%AGY_CONFIG%"
+if not exist "%AGY_WF_DIR%\." mkdir "%AGY_WF_DIR%"
+copy /y "%SRC_SKILL%\SKILL.md" "%AGY_CONFIG%\SKILL.md" >nul || exit /b 1
+copy /y "%SRC_WF%" "%AGY_WF_DIR%\privacy-guard.md" >nul || exit /b 1
+exit /b 0
+
+:install_skill
+if not exist "%~1\." mkdir "%~1"
+if not exist "%~1\." exit /b 1
+for %%F in (ui.py launch.bat open_chrome.ps1 SKILL.md) do (
+    copy /y "%SRC_SKILL%\%%F" "%~1\%%F" >nul || exit /b 1
+)
+if not defined TASK_SCRIPT set "TASK_SCRIPT=%~1\open_chrome.ps1"
+echo [OK] Installed "%~1"
+exit /b 0
+
+:failed
+echo [ERROR] Installation did not complete. Check the diagnostic above.
+if /i not "%~1"=="--all" if /i not "%~1"=="/all" pause
+exit /b 1
