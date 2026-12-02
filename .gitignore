@@ -1,0 +1,7 @@
+server.log
+last_url.txt
+profiles.json
+__pycache__/
+*.py[cod]
+*.bak
+*.log
