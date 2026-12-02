@@ -1,4 +1,4 @@
-# 🛡️ Agent Privacy Guard
+# 🛡️ Agent Privacy Guard | AI 编程助手隐私防护与权限管理面板
 
 **[English](#english) | [简体中文](#简体中文) | [繁體中文](#繁體中文)**
 
