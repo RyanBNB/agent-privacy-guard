@@ -4,12 +4,12 @@
 
 [Download the latest release / 下載最新版](https://github.com/RyanBNB/agent-privacy-guard/releases/latest) · [Changelog / 更新日誌](./CHANGELOG.md)
 
-![Privacy Guard Console](./assets/preview.png)
-
 ---
 
 <a id="english"></a>
 ## English
+
+![Privacy Guard demo in English with the Linear dark theme](./assets/preview-en.png)
 
 Privacy Guard manages configuration. Prompts and tool-specific permissions do not isolate files from every access path.
 
@@ -65,6 +65,8 @@ Double-click **`uninstall.bat`** to remove the installed skill files, workflow, 
 <a id="简体中文"></a>
 ## 简体中文
 
+![Privacy Guard 简体中文演示面板，使用 Notion 极简白主题](./assets/preview-zh-cn.png)
+
 Privacy Guard 管理配置；提示和单个工具的权限规则不能隔离敏感文件的所有访问途径。
 
 **Agent Privacy Guard** 是使用 Python 标准库与 HTML/CSS/JS 的本地控制台，用于管理 **Antigravity**、**OpenCode** 与 **OpenAI Codex CLI** 的文件夹规则、关键字和工具权限。
@@ -118,6 +120,8 @@ Privacy Guard 管理配置；提示和单个工具的权限规则不能隔离敏
 
 <a id="繁體中文"></a>
 ## 繁體中文
+
+![Privacy Guard 繁體中文展示面板，使用霧面毛玻璃主題](./assets/preview-zh-tw.png)
 
 Privacy Guard 管理設定；提示與個別工具的權限規則無法隔離敏感檔案的所有存取途徑。
 
