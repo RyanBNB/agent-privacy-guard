@@ -43,6 +43,7 @@ PROFILES_PATH = STATE_DIR / "profiles.json"
 LEGACY_PROFILES_PATH = SKILL_DIR / "profiles.json"
 RUNTIME_PATH = STATE_DIR / "session.json"
 
+APP_VERSION = "v3.0.1"
 DEFAULT_PORT = 18888
 PORT_COUNT = 12  # 18888 through 18899, inclusive
 DEMO_MODE = "--demo" in sys.argv
@@ -1164,6 +1165,13 @@ HTML_PAGE = r"""<!DOCTYPE html>
     color: var(--warn-text);
     border-color: rgba(245, 158, 11, 0.35);
   }
+  .badge-version {
+    background: var(--surface);
+    color: var(--muted);
+    border-color: var(--card-border);
+    font-family: "Cascadia Mono", "Consolas", monospace;
+    font-size: 0.72rem;
+  }
   .header-controls {
     display: flex;
     align-items: center;
@@ -1676,6 +1684,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
     <div class="title-wrap">
       <h1>
         🛡️ Privacy Guard
+        <span id="versionBadge" class="badge badge-version">__APP_VERSION__</span>
         <span id="syncBadge" class="badge">Antigravity + OpenCode + Codex</span>
         <span id="demoBadge" class="badge badge-demo" style="display:none;">DEMO</span>
       </h1>
@@ -3146,7 +3155,7 @@ def _serve_panel(ports: range, *, has_discovery: bool) -> int:
                 self.wfile.write(proof)
                 return
             if self.path in ("/", "/index.html"):
-                body = HTML_PAGE.encode("utf-8")
+                body = HTML_PAGE.replace("__APP_VERSION__", APP_VERSION).encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(body)))

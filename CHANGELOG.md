@@ -1,5 +1,10 @@
 # 更新日誌 / Changelog
 
+## v3.0.1 — 2026-12-02
+
+- **介面版本標籤**：於 `ui.py` 新增單一版本常數 `APP_VERSION = "v3.0.1"`，並在頂部標題旁顯示相容 4 套主題配色的低調版本膠囊標籤。
+- **English:** Added `APP_VERSION = "v3.0.1"` in `ui.py` and displayed a subtle, theme-aware version badge next to the dashboard title.
+
 ## v3.0.0 — 2026-12-02
 
 - **自動選埠**：啟動器先試 `127.0.0.1:18888`；若被占用，依序嘗試 `18889` 至 `18899`。整段都無法使用時會顯示錯誤，不會要求關閉其他程式。
