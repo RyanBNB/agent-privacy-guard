@@ -1,8 +1,14 @@
-# 🛡️ Agent Privacy Guard | AI 编程助手隐私防护与权限管理面板
+# 🛡️ Agent Privacy Guard
 
-**[English](#english) | [简体中文](#简体中文) | [繁體中文](#繁體中文)**
+[![Latest Release](https://img.shields.io/github/v/release/imAdog231/agent-privacy-guard?style=flat-square)](https://github.com/imAdog231/agent-privacy-guard/releases/latest)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](LICENSE)
+[![Platform](https://img.shields.io/badge/Platform-Windows-0078D6?style=flat-square)](https://github.com/imAdog231/agent-privacy-guard)
 
-[Download the latest release / 下載最新版](https://github.com/RyanBNB/agent-privacy-guard/releases/latest) · [Changelog / 更新日誌](./CHANGELOG.md)
+> **Stop hand-editing config files.** A clean, one-click visual dashboard to manage privacy & permissions for Antigravity, OpenCode, and Codex.
+
+[English](#english) | [简体中文](#简体中文) | [繁體中文](#繁體中文)
+
+[Download Latest Release](https://github.com/imAdog231/agent-privacy-guard/releases/latest) · [Changelog](CHANGELOG.md)
 
 ---
 
@@ -11,9 +17,16 @@
 
 ![Privacy Guard demo in English with the Linear dark theme](./assets/preview-en.png)
 
-Privacy Guard manages configuration. Prompts and tool-specific permissions do not isolate files from every access path.
+**A clean, visual privacy & permission dashboard for AI coding agents — simple, effortless, and zero manual config editing.**
 
-**Agent Privacy Guard** is a local web console (Python stdlib + HTML/CSS/JS) for managing folder rules, keywords, and tool permissions across **Antigravity**, **OpenCode**, and **OpenAI Codex CLI**.
+Manage folder rules, sensitive keywords, and tool permissions for Antigravity, OpenCode, and OpenAI Codex CLI without hunting down file paths or hand-editing JSON/TOML files.
+
+- 👁️ **100% Visual**: Point and click to manage folder rules, keywords, and permissions at a glance.
+- ⚡ **Simple & One-Click Sync**: Configure once and sync across Antigravity, OpenCode, and Codex effortlessly.
+- 🧩 **Convenient & Out-of-the-Box**: Switch profiles in seconds, export/import backups, and run locally with zero external dependencies.
+
+> [!NOTE]
+> The dashboard runs locally on the Python standard library and HTML/CSS/JS. It configures each agent’s own controls; prompts and tool permissions do not block every path to a file.
 
 ### ✨ Key Features
 - **Multi-Profile & Per-Tool Independent Binding (`profiles.json`)**:
@@ -38,7 +51,7 @@ Privacy Guard manages configuration. Prompts and tool-specific permissions do no
 ### 🚀 One-Click Installation (Windows)
 **Requires Python 3.11+ with tkinter.** Close any older panel before upgrading. v3 reuses your shared v2 profiles in `%LOCALAPPDATA%\AgentPrivacyGuard`. If no shared profile exists, the launcher uses its own v1 profile; copies in other skill directories are preserved.
 
-1. Download **Source code (zip)** from the [latest release](https://github.com/RyanBNB/agent-privacy-guard/releases/latest) and extract the whole archive.
+1. Download **Source code (zip)** from the [latest release](https://github.com/imAdog231/agent-privacy-guard/releases/latest) and extract the whole archive.
 2. Double-click **`install.bat`** and choose your target(s):
    - `[1]` Antigravity (`~/.gemini/skills/privacy-guard/`, `~/.gemini/config/skills/privacy-guard/`, `~/.gemini/workflows/privacy-guard.md`)
    - `[2]` OpenCode (`~/.config/opencode/skills/privacy-guard/`)
@@ -67,9 +80,16 @@ Double-click **`uninstall.bat`** to remove the installed skill files, workflow, 
 
 ![Privacy Guard 简体中文演示面板，使用 Notion 极简白主题](./assets/preview-zh-cn.png)
 
-Privacy Guard 管理配置；提示和单个工具的权限规则不能隔离敏感文件的所有访问途径。
+**专为 AI 编程助手打造的「可视化」隐私与权限管理面板——简单、好用、免手写配置文件。**
 
-**Agent Privacy Guard** 是使用 Python 标准库与 HTML/CSS/JS 的本地控制台，用于管理 **Antigravity**、**OpenCode** 与 **OpenAI Codex CLI** 的文件夹规则、关键字和工具权限。
+管理 Antigravity、OpenCode 与 OpenAI Codex CLI 的隐私规则，不用再去翻文件路径或手改 JSON/TOML。打开面板点几下鼠标，就能轻松管好敏感目录、关键词与工具权限。
+
+- 👁️ **完全可视化**：告别繁琐配置文件，目录规则、敏感关键词与权限开关一目了然。
+- ⚡ **简单好用**：一份规则一键同步到三个 AI 工具，省去重复配置的麻烦。
+- 🧩 **方便省事**：支持多组配置快速切换与导出导入，双击脚本即可开箱即用，纯本地运行无负担。
+
+> [!NOTE]
+> 面板使用 Python 标准库和 HTML/CSS/JS 在本地运行。它管理各工具自身的配置；提示和工具权限不能阻止所有文件访问。
 
 ### ✨ 功能特性
 - **多配置文件（Multi-Profile）与三工具独立绑定（`profiles.json`）**：
@@ -82,7 +102,7 @@ Privacy Guard 管理配置；提示和单个工具的权限规则不能隔离敏
   - **Codex**：`~/.codex/AGENTS.md` 中的文件夹、关键字和终端规则仅为提示，不会强制阻止访问。禁止编辑会选择只读沙箱；禁止网络可收紧 `~/.codex/config.toml` 的工作区沙箱网络设置。这些开关不能禁用终端或网页搜索；选择「允许」不会解除已有的限制。
   - 全新安装需自行启用同步。应用前会验证全部改动并列出文件；将修改的原文件与恢复清单会备份至 `~/.gemini/privacy-guard-backups/`。中途失败时，未被外部修改的文件会恢复。
 - **离线可用高质感界面**：
-  - **三语即时切换**：English / 简体中文 / 繁體中文（支持自动检测并使用 `localStorage` 记住选择）。
+  - **三种界面语言**：英语、简体中文和繁体中文。自动检测语言，并使用 `localStorage` 记住选择。
   - **4 套主题**：Linear 质感黑、Notion 极简白、磨砂毛玻璃、终端风格。
   - **布局切换**：支持双栏仪表板与经典单栏视图。
   - **关键字标签云**：横向流动 Badge 展示关键字与自动大小写变体数量。
@@ -94,7 +114,7 @@ Privacy Guard 管理配置；提示和单个工具的权限规则不能隔离敏
 ### 🚀 一键安装（Windows）
 **需要 Python 3.11 或更高版本，并包含 tkinter。** 升级前请关闭旧版面板。v3 会沿用 `%LOCALAPPDATA%\AgentPrivacyGuard` 下的 v2 共享配置。如果没有共享配置，会沿用当前启动器目录的 v1 配置；其他技能目录的旧文件会保留。
 
-1. 在 [最新 Release](https://github.com/RyanBNB/agent-privacy-guard/releases/latest) 下载 **Source code (zip)** 并完整解压。
+1. 从[最新版本](https://github.com/imAdog231/agent-privacy-guard/releases/latest)下载 **Source code (zip)** 并完整解压。
 2. 双击 **`install.bat`** 并选择安装目标：
    - `[1]` Antigravity（`~/.gemini/skills/` 与 `~/.gemini/workflows/`）
    - `[2]` OpenCode（`~/.config/opencode/skills/`）
@@ -123,9 +143,16 @@ Privacy Guard 管理配置；提示和单个工具的权限规则不能隔离敏
 
 ![Privacy Guard 繁體中文展示面板，使用霧面毛玻璃主題](./assets/preview-zh-tw.png)
 
-Privacy Guard 管理設定；提示與個別工具的權限規則無法隔離敏感檔案的所有存取途徑。
+**專為 AI 編程助手打造的「可視化」隱私與權限管理面板——簡單、好用、免手寫設定檔。**
 
-**Agent Privacy Guard** 是使用 Python 標準函式庫與 HTML/CSS/JS 的本機控制台，用來管理 **Antigravity**、**OpenCode** 與 **OpenAI Codex CLI** 的資料夾規則、關鍵字與工具權限。
+管理 Antigravity、OpenCode 與 OpenAI Codex CLI 的隱私規則，不用再去翻資料夾路徑或手改 JSON/TOML。打開面板點幾下滑鼠，就能輕鬆管好敏感資料夾、關鍵字與工具權限。
+
+- 👁️ **完全可視化**：告別繁瑣設定檔，資料夾規則、敏感關鍵字與權限開關一目了然。
+- ⚡ **簡單好用**：一份規則一鍵同步到三個 AI 工具，省去重複設定的麻煩。
+- 🧩 **方便省事**：支援多組設定檔快速切換與匯出匯入，雙擊腳本就能開箱即用，純本機運行無負擔。
+
+> [!NOTE]
+> 面板使用 Python 標準函式庫與 HTML/CSS/JS 在本機執行。它管理各工具本身的設定；提示與工具權限無法封鎖所有檔案存取途徑。
 
 ### ✨ 功能特色
 - **多設定檔（Multi-Profile）與三工具獨立綁定（`profiles.json`）**：
@@ -138,7 +165,7 @@ Privacy Guard 管理設定；提示與個別工具的權限規則無法隔離敏
   - **Codex**：`~/.codex/AGENTS.md` 中的資料夾、關鍵字與終端機規則僅為提示，不會強制封鎖。禁止編輯會選用唯讀沙箱；禁止網路可收緊 `~/.codex/config.toml` 的工作區沙箱網路設定。這些開關不能停用終端機或網頁搜尋；選「允許」不會解除既有的限制。
   - 全新安裝需自行啟用同步。套用前會驗證整批變更並列出檔案；要變更的原檔與回復清單會備份至 `~/.gemini/privacy-guard-backups/`。中途失敗時，未被外部變更的檔案會回復。
 - **高質感離線可用介面**：
-  - **三語即時切換**：English / 简体中文 / 繁體中文（支援自動偵測並透過 `localStorage` 記憶）。
+  - **三種介面語言**：英文、簡體中文與繁體中文。自動偵測語言，並透過 `localStorage` 記住選擇。
   - **4 套質感主題**：Linear 質感黑、Notion 極簡白、霧面毛玻璃、終端機風格。
   - **版面切換**：支援雙欄儀表板與經典單欄排版。
   - **關鍵字標籤雲**：以橫向流動 Badge 顯示關鍵字與自動大小寫變體數量。
@@ -150,7 +177,7 @@ Privacy Guard 管理設定；提示與個別工具的權限規則無法隔離敏
 ### 🚀 一鍵安裝（Windows）
 **需要 Python 3.11 以上，並包含 tkinter。** 升級前請先關閉舊版面板。v3 會沿用 `%LOCALAPPDATA%\AgentPrivacyGuard` 的 v2 共用設定檔。若尚無共用設定檔，會沿用當前啟動器所在目錄的 v1 設定；其他技能目錄的舊檔仍會保留。
 
-1. 到 [最新 Release](https://github.com/RyanBNB/agent-privacy-guard/releases/latest) 下載 **Source code (zip)**，並完整解壓縮。
+1. 從[最新版本](https://github.com/imAdog231/agent-privacy-guard/releases/latest)下載 **Source code (zip)**，並完整解壓縮。
 2. 雙擊 **`install.bat`** 並選擇安裝目標：
    - `[1]` Antigravity（`~/.gemini/skills/` 與 `~/.gemini/workflows/`）
    - `[2]` OpenCode（`~/.config/opencode/skills/`）
